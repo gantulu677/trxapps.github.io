@@ -95,7 +95,11 @@ function mapRawProductsToSchema(rawItems) {
   if (!Array.isArray(rawItems)) return [];
   const groupedMap = new Map();
   const setIfPresent = (target, key, value) => {
-    if (value !== null && value !== undefined && String(value).trim() !== '') target[key] = value;
+    if (value === null || value === undefined || String(value).trim() === '') return;
+    const current = target[key];
+    const isPlaceholder = current === null || current === undefined || current === '' ||
+      current === 'Untitled Product' || current === 'Tidak ada deskripsi produk.' || current === 'General';
+    if (isPlaceholder) target[key] = value;
   };
   rawItems.forEach((raw) => {
     if (!raw || typeof raw !== 'object') return;
@@ -105,7 +109,7 @@ function mapRawProductsToSchema(rawItems) {
     const salePrice = toNonNegativeNumber(raw.sale_price);
     const effectiveDate = raw.sale_price_effective_date || null;
     const stock = toNonNegativeNumber(raw.quantity_to_sell_on_facebook ?? raw.stock);
-    const availability = stock > 0 && String(raw.availability || '').toLowerCase() !== 'out of stock' ? 'in stock' : 'out of stock';
+    const availability = String(raw.availability || (stock > 0 ? 'in stock' : 'out of stock')).toLowerCase();
     const variantId = String(raw.id || `${groupKey}:${raw.color || 'Default'}:${raw.size || 'Standard'}`);
     const variant = {
       id: variantId, color: raw.color || 'Default', size: raw.size || 'Standard',
@@ -948,6 +952,7 @@ export default function App() {
                   aria-label={`Open ${prod.Product_Information.title} details`}
                   onClick={() => openProductDetail(groupId)}
                   onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault();
                       openProductDetail(groupId);
@@ -1140,6 +1145,7 @@ export default function App() {
                   aria-label={`Open ${prod.Product_Information.title} details`}
                   onClick={() => openProductDetail(groupId)}
                   onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
                     if (event.key === 'Enter' || event.key === ' ') {
                       event.preventDefault();
                       openProductDetail(groupId);
