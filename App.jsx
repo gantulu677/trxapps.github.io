@@ -11,7 +11,6 @@ import {
   Plus,
   Minus,
   Check,
-  ShieldCheck,
   Truck,
   Sparkles,
   Tag,
@@ -44,8 +43,11 @@ const STORAGE_KEYS = {
   CART: 'istore_prod_cart_v1',
   ORDERS: 'istore_prod_orders_v1',
   WISHLIST: 'istore_prod_wishlist_v1',
-  SHIPPING: 'istore_prod_shipping_v1'
+  SHIPPING: 'istore_prod_shipping_v1',
+  VERSION: 'istore_prod_schema_version'
 };
+const STORAGE_SCHEMA_VERSION = 2;
+const PRICING_CONFIG = { taxRate: 0.11, shippingFlatRate: 15, freeShippingThreshold: 500 };
 
 /**
  * Fallback placeholder handler saat URL gambar gagal dimuat
@@ -65,81 +67,80 @@ function handleImageFallback(e, label = 'Product') {
  * - Product_Labels
  * - Variants[]
  */
+function toNonNegativeNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+function isSalePriceActive(salePrice, regularPrice, effectiveDate) {
+  const sale = Number(salePrice), regular = Number(regularPrice);
+  if (!Number.isFinite(sale) || !Number.isFinite(regular) || sale <= 0 || sale >= regular) return false;
+  if (!effectiveDate) return true;
+  const range = String(effectiveDate).split('/');
+  if (range.length > 2) return false;
+  const start = range[0] ? Date.parse(range[0]) : null;
+  const end = range[1] ? Date.parse(range[1]) : null;
+  if ((range[0] && !Number.isFinite(start)) || (range[1] && !Number.isFinite(end))) return false;
+  const now = Date.now();
+  return (start === null || now >= start) && (end === null || now <= end);
+}
+function getVariantPrice(variant) {
+  return variant && isSalePriceActive(variant.sale_price, variant.price, variant.sale_price_effective_date)
+    ? Number(variant.sale_price) : Number(variant?.price) || 0;
+}
+function isVariantInStock(variant) {
+  return Boolean(variant && String(variant.availability || '').toLowerCase() === 'in stock' && toNonNegativeNumber(variant.stock) > 0);
+}
 function mapRawProductsToSchema(rawItems) {
   if (!Array.isArray(rawItems)) return [];
-
   const groupedMap = new Map();
-
+  const setIfPresent = (target, key, value) => {
+    if (value === null || value === undefined || String(value).trim() === '') return;
+    const current = target[key];
+    const isPlaceholder = current === null || current === undefined || current === '' ||
+      current === 'Untitled Product' || current === 'Tidak ada deskripsi produk.' || current === 'General';
+    if (isPlaceholder) target[key] = value;
+  };
   rawItems.forEach((raw) => {
     if (!raw || typeof raw !== 'object') return;
-    const groupKey = String(raw.item_group_id || raw.id || '');
+    const groupKey = String(raw.item_group_id || raw.id || '').trim();
     if (!groupKey) return;
-
-    const numericPrice = Number(raw.price) || 0;
-    const hasSalePrice =
-      raw.sale_price !== null &&
-      raw.sale_price !== undefined &&
-      raw.sale_price !== '' &&
-      Number(raw.sale_price) > 0;
-
-    const variantEntry = {
-      id: String(raw.id || ''),
-      color: raw.color || 'Default',
-      size: raw.size || 'Standard',
-      price: numericPrice,
-      sale_price: hasSalePrice ? Number(raw.sale_price) : null,
-      sale_price_effective_date: raw.sale_price_effective_date || null,
-      image_link:
-        raw.image_link ||
-        `https://placehold.co/800x800/F2F2F7/1C1C1E?text=${encodeURIComponent(
-          raw.title || 'Product'
-        )}`,
-      additional_image_link: Array.isArray(raw.additional_image_link)
-        ? raw.additional_image_link.filter(Boolean)
-        : []
+    const price = toNonNegativeNumber(raw.price);
+    const salePrice = toNonNegativeNumber(raw.sale_price);
+    const effectiveDate = raw.sale_price_effective_date || null;
+    const stock = toNonNegativeNumber(raw.quantity_to_sell_on_facebook ?? raw.stock);
+    const availability = String(raw.availability || (stock > 0 ? 'in stock' : 'out of stock')).toLowerCase();
+    const variantId = String(raw.id || `${groupKey}:${raw.color || 'Default'}:${raw.size || 'Standard'}`);
+    const variant = {
+      id: variantId, color: raw.color || 'Default', size: raw.size || 'Standard',
+      price, sale_price: isSalePriceActive(salePrice, price, effectiveDate) ? salePrice : null,
+      sale_price_effective_date: effectiveDate, availability, stock,
+      image_link: raw.image_link || `https://placehold.co/800x800/F2F2F7/1C1C1E?text=${encodeURIComponent(raw.title || 'Product')}`,
+      additional_image_link: Array.isArray(raw.additional_image_link) ? raw.additional_image_link.filter(Boolean) : []
     };
-
     if (!groupedMap.has(groupKey)) {
       groupedMap.set(groupKey, {
-        Product_Information: {
-          item_group_id: groupKey,
-          title: raw.title || 'Untitled Product',
-          description: raw.description || 'Tidak ada deskripsi produk.',
-          brand: raw.brand || 'General',
-          product_type: raw.product_type || 'General',
-          google_product_category: raw.google_product_category || null,
-          fb_product_category: raw.fb_product_category || null
-        },
-        Product_Status: {
-          availability: raw.availability || 'in stock',
-          condition: raw.condition || 'new',
-          quantity_to_sell_on_facebook:
-            raw.quantity_to_sell_on_facebook ?? 0
-        },
-        Product_Link: {
-          link: raw.link || ''
-        },
-        Product_Labels: {
-          custom_label_0: raw.custom_label_0 || null,
-          custom_label_1: raw.custom_label_1 || null,
-          custom_label_2: raw.custom_label_2 || null,
-          custom_label_3: raw.custom_label_3 || null,
-          custom_label_4: raw.custom_label_4 || null
-        },
-        Variants: [variantEntry]
+        Product_Information: { item_group_id: groupKey, title: 'Untitled Product', description: 'Tidak ada deskripsi produk.', brand: 'General', product_type: 'General', google_product_category: null, fb_product_category: null },
+        Product_Status: { availability: 'out of stock', condition: 'new', quantity_to_sell_on_facebook: 0 },
+        Product_Link: { link: '' },
+        Product_Labels: { custom_label_0: null, custom_label_1: null, custom_label_2: null, custom_label_3: null, custom_label_4: null },
+        Variants: []
       });
-    } else {
-      const existing = groupedMap.get(groupKey);
-      const alreadyExists = existing.Variants.some(
-        (v) => v.id === variantEntry.id
-      );
-      if (!alreadyExists) {
-        existing.Variants.push(variantEntry);
-      }
     }
+    const product = groupedMap.get(groupKey);
+    ['title','description','brand','product_type','google_product_category','fb_product_category'].forEach((key) => setIfPresent(product.Product_Information, key, raw[key]));
+    setIfPresent(product.Product_Link, 'link', raw.link);
+    ['custom_label_0','custom_label_1','custom_label_2','custom_label_3','custom_label_4'].forEach((key) => setIfPresent(product.Product_Labels, key, raw[key]));
+    setIfPresent(product.Product_Status, 'condition', raw.condition);
+    if (!product.Variants.some((item) => item.id === variantId)) product.Variants.push(variant);
   });
-
-  return Array.from(groupedMap.values());
+  return Array.from(groupedMap.values()).map((product) => ({
+    ...product,
+    Product_Status: {
+      ...product.Product_Status,
+      availability: product.Variants.some(isVariantInStock) ? 'in stock' : 'out of stock',
+      quantity_to_sell_on_facebook: product.Variants.reduce((sum, variant) => sum + variant.stock, 0)
+    }
+  }));
 }
 
 /**
@@ -188,13 +189,66 @@ function resolveColorHex(colorName) {
   return '#636366';
 }
 
-function safeReadStorage(key, fallback) {
+function safeReadStorage(key, fallback, validator = () => true) {
+  let raw = null;
+  const preserveInvalidValue = () => {
+    if (!raw) return;
+    try {
+      const backupKey = `${key}_invalid_backup`;
+      if (!window.localStorage.getItem(backupKey)) window.localStorage.setItem(backupKey, raw);
+    } catch {
+      // Storage may be unavailable or full; keep the safe fallback.
+    }
+  };
   try {
-    const raw = window.localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
+    raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    if (validator(parsed)) return parsed;
+    preserveInvalidValue();
+    return fallback;
   } catch {
+    preserveInvalidValue();
     return fallback;
   }
+}
+function normalizeShippingForm(value) {
+  const source = value && typeof value === 'object' ? value : {};
+  return {
+    fullName: source.fullName === 'Alex Rivera' ? '' : String(source.fullName || ''),
+    address: source.address === '200 Jalan Bukit Bintang' ? '' : String(source.address || ''),
+    city: source.city === 'Kuala Lumpur, 55100' ? '' : String(source.city || ''),
+    phone: source.phone === '+60 12-889 4412' ? '' : String(source.phone || '')
+  };
+}
+
+function normalizeStoredOrders(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((order) => order && order.id && Array.isArray(order.items))
+    .map((order) => {
+      const isLegacyDemo = !order.paymentStatus || order.status === 'Processing';
+      const timeline = Array.isArray(order.timeline)
+        ? order.timeline.map((step) =>
+            String(step?.title || '').toLowerCase().includes('payment verified')
+              ? { ...step, title: 'Payment not processed or verified', time: 'Pending demo', done: false }
+              : step
+          )
+        : [];
+      return {
+        ...order,
+        status: order.status === 'Processing' ? 'Demo • Pending' : order.status,
+        paymentStatus: order.paymentStatus || 'pending_demo',
+        paymentMethod: isLegacyDemo ? 'Demo payment selection — not processed' : order.paymentMethod,
+        timeline
+      };
+    });
+}
+function calculateOrderTotals(subtotal) {
+  const safeSubtotal = Math.max(0, Math.round(Number(subtotal) || 0));
+  const shipping = safeSubtotal === 0 || safeSubtotal >= PRICING_CONFIG.freeShippingThreshold ? 0 : PRICING_CONFIG.shippingFlatRate;
+  const tax = Math.round(safeSubtotal * PRICING_CONFIG.taxRate);
+  return { subtotal: safeSubtotal, shipping, tax, total: Math.round(safeSubtotal + shipping + tax) };
 }
 
 function safeWriteStorage(key, value) {
@@ -321,27 +375,71 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => {
+    if (!activeModal && !activeDialog && !activeBottomSheet && !isDrawerOpen) return;
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape') return;
+      if (activeDialog) setActiveDialog(null);
+      else if (activeModal) setActiveModal(null);
+      else if (activeBottomSheet) setActiveBottomSheet(null);
+      else if (isDrawerOpen) setIsDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeModal, activeDialog, activeBottomSheet, isDrawerOpen]);
+
+  useEffect(() => {
+    if (!activeModal && !activeDialog && !activeBottomSheet) return;
+    const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+    if (!dialog) return;
+    const previouslyFocused = document.activeElement;
+    const getFocusable = () => Array.from(dialog.querySelectorAll(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    ));
+    dialog.focus();
+    const trapFocus = (event) => {
+      if (event.key !== 'Tab') return;
+      const focusable = getFocusable();
+      if (!focusable.length) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', trapFocus);
+    return () => {
+      document.removeEventListener('keydown', trapFocus);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus();
+    };
+  }, [activeModal, activeDialog, activeBottomSheet]);
+
   // --------------------------------------------------------------------------
   // 4. PERSISTENT CART, ORDERS, WISHLIST & SHIPPING STATE
   // --------------------------------------------------------------------------
-  const [cart, setCart] = useState(() =>
-    safeReadStorage(STORAGE_KEYS.CART, [])
-  );
-  const [orders, setOrders] = useState(() =>
-    safeReadStorage(STORAGE_KEYS.ORDERS, [])
-  );
-  const [wishlist, setWishlist] = useState(() =>
-    safeReadStorage(STORAGE_KEYS.WISHLIST, [])
-  );
-  const [shippingForm, setShippingForm] = useState(() =>
-    safeReadStorage(STORAGE_KEYS.SHIPPING, {
-      fullName: 'Alex Rivera',
-      address: '200 Jalan Bukit Bintang',
-      city: 'Kuala Lumpur, 55100',
-      phone: '+60 12-889 4412'
-    })
-  );
+  const [cart, setCart] = useState(() => safeReadStorage(STORAGE_KEYS.CART, [], (value) =>
+    Array.isArray(value) && value.every((item) => item && typeof item.key === 'string' && item.itemGroupId && item.variantId && Number(item.quantity) > 0 && Number.isFinite(Number(item.unitPrice)))
+  ));
+  const [orders, setOrders] = useState(() => normalizeStoredOrders(
+    safeReadStorage(STORAGE_KEYS.ORDERS, [], (value) =>
+      Array.isArray(value) && value.every((order) => order && order.id && Array.isArray(order.items))
+    )
+  ));
+  const [wishlist, setWishlist] = useState(() => safeReadStorage(STORAGE_KEYS.WISHLIST, [], (value) =>
+    Array.isArray(value) && value.every((id) => typeof id === 'string')
+  ));
+  const [shippingForm, setShippingForm] = useState(() => normalizeShippingForm(
+    safeReadStorage(STORAGE_KEYS.SHIPPING, { fullName: '', address: '', city: '', phone: '' })
+  ));
 
+  useEffect(() => safeWriteStorage(STORAGE_KEYS.VERSION, STORAGE_SCHEMA_VERSION), []);
   useEffect(() => safeWriteStorage(STORAGE_KEYS.CART, cart), [cart]);
   useEffect(() => safeWriteStorage(STORAGE_KEYS.ORDERS, orders), [orders]);
   useEffect(() => safeWriteStorage(STORAGE_KEYS.WISHLIST, wishlist), [wishlist]);
@@ -427,56 +525,36 @@ export default function App() {
     return list;
   }, [mappedProducts, selectedCategory, selectedBrand, searchQuery, sortBy]);
 
-  const popularProducts = useMemo(() => {
-    if (!mappedProducts.length) return [];
-    const shuffled = [...mappedProducts];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  const popularProducts = useMemo(() => mappedProducts.slice(0, 8), [mappedProducts]);
+  const flashSaleProducts = useMemo(() => mappedProducts.filter((product) =>
+    product.Variants.some((variant) => isSalePriceActive(variant.sale_price, variant.price, variant.sale_price_effective_date))
+  ), [mappedProducts]);
+  const selectedProduct = useMemo(() => mappedProducts.find((product) =>
+    product.Product_Information.item_group_id === selectedGroupId
+  ) || null, [mappedProducts, selectedGroupId]);
+  const selectedOrder = useMemo(() => orders.find((order) => order.id === selectedOrderId) || null, [orders, selectedOrderId]);
+
+  useEffect(() => {
+    if (!selectedProduct) return;
+    if (selectedVariantIdx >= selectedProduct.Variants.length) {
+      setSelectedVariantIdx(0);
+      setSelectedImageIdx(0);
+      return;
     }
-    return shuffled.slice(0, 8);
-  }, [mappedProducts]);
-
-  const flashSaleProducts = useMemo(() => {
-    if (!mappedProducts.length) return [];
-    const discounted = mappedProducts.filter(
-      (p) =>
-        p.Variants[0]?.sale_price !== null &&
-        p.Variants[0]?.sale_price !== undefined &&
-        p.Variants[0]?.sale_price < p.Variants[0]?.price
-    );
-    return discounted.length > 0 ? discounted : mappedProducts.slice(0, 6);
-  }, [mappedProducts]);
-
-  const selectedProduct = useMemo(() => {
-    if (!mappedProducts.length) return null;
-    return (
-      mappedProducts.find(
-        (p) => p.Product_Information.item_group_id === selectedGroupId
-      ) || mappedProducts[0]
-    );
-  }, [mappedProducts, selectedGroupId]);
-
-  const selectedOrder = useMemo(() => {
-    return orders.find((o) => o.id === selectedOrderId) || orders[0] || null;
-  }, [orders, selectedOrderId]);
-
-  const cartCount = useMemo(
-    () => cart.reduce((sum, item) => sum + item.quantity, 0),
-    [cart]
-  );
-
-  const cartSubtotal = useMemo(
-    () =>
-      Math.round(
-        cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
-      ),
-    [cart]
-  );
-
-  const shippingFee = cartSubtotal === 0 || cartSubtotal >= 500 ? 0 : 15;
-  const taxAmount = Math.round(cartSubtotal * 0.11);
-  const cartTotal = Math.round(cartSubtotal + shippingFee + taxAmount);
+    const currentVariant = selectedProduct.Variants[selectedVariantIdx];
+    const imageCount = 1 + (currentVariant?.additional_image_link?.length || 0);
+    if (selectedImageIdx >= imageCount) setSelectedImageIdx(0);
+  }, [selectedProduct, selectedVariantIdx, selectedImageIdx]);
+  const cartReviewItems = useMemo(() => cart.map((item) => {
+    const product = mappedProducts.find((candidate) => candidate.Product_Information.item_group_id === item.itemGroupId);
+    const variant = product?.Variants.find((candidate) => candidate.id === item.variantId);
+    return { ...item, currentUnitPrice: variant ? getVariantPrice(variant) : item.unitPrice, currentStock: variant?.stock ?? 0, isAvailable: isVariantInStock(variant), catalogVariant: variant || null };
+  }), [cart, mappedProducts]);
+  const cartCount = useMemo(() => cart.reduce((sum, item) => sum + item.quantity, 0), [cart]);
+  const cartSubtotal = useMemo(() => Math.round(cartReviewItems.reduce((sum, item) => sum + item.currentUnitPrice * item.quantity, 0)), [cartReviewItems]);
+  const { shipping: shippingFee, tax: taxAmount, total: cartTotal } = useMemo(() => calculateOrderTotals(cartSubtotal), [cartSubtotal]);
+  const cartHasInventoryIssues = useMemo(() => !isLoadingProducts && cartReviewItems.some((item) => !item.isAvailable || item.quantity > item.currentStock), [cartReviewItems, isLoadingProducts]);
+  const cartPriceChanged = useMemo(() => cartReviewItems.some((item) => item.catalogVariant && item.currentUnitPrice !== item.unitPrice), [cartReviewItems]);
 
   const unreadNotifCount = useMemo(
     () => notifications.filter((n) => n.unread).length,
@@ -487,10 +565,8 @@ export default function App() {
   // 6. NAVIGATION STACK HELPERS (`App` <-> `Standalone`)
   // --------------------------------------------------------------------------
   const pushStandalonePage = (pageName) => {
-    setNavHistory((prev) => [
-      ...prev,
-      { shellMode, activeTab, standalonePage }
-    ]);
+    if (shellMode === 'standalone' && standalonePage === pageName) return;
+    setNavHistory((prev) => [...prev, { shellMode, activeTab, standalonePage }]);
     setStandalonePage(pageName);
     setShellMode('standalone');
   };
@@ -516,6 +592,10 @@ export default function App() {
   };
 
   const openProductDetail = (itemGroupId) => {
+    if (!mappedProducts.some((product) => product.Product_Information.item_group_id === itemGroupId)) {
+      showToast('Selected product could not be found.', 'error');
+      return;
+    }
     setSelectedGroupId(itemGroupId);
     setSelectedVariantIdx(0);
     setSelectedImageIdx(0);
@@ -532,6 +612,10 @@ export default function App() {
   };
 
   const openOrderDetail = (orderId) => {
+    if (!orders.some((order) => order.id === orderId)) {
+      showToast('Selected order could not be found.', 'error');
+      return;
+    }
     setSelectedOrderId(orderId);
     pushStandalonePage('orderDetail');
   };
@@ -540,55 +624,59 @@ export default function App() {
   // 7. CART & ORDER EXECUTION HANDLERS
   // --------------------------------------------------------------------------
   const handleAddToCart = (mappedProduct, variant) => {
-    if (!mappedProduct || !variant) return;
-    const isAvailable =
-      mappedProduct.Product_Status.availability?.toLowerCase() === 'in stock';
-    if (!isAvailable) {
-      showToast('Product is currently out of stock', 'error');
+    if (!mappedProduct || !isVariantInStock(variant)) {
+      showToast('Selected variant is out of stock', 'error');
       return;
     }
-
-    const unitPrice = variant.sale_price ?? variant.price;
+    const unitPrice = getVariantPrice(variant);
     const cartKey = `${mappedProduct.Product_Information.item_group_id}::${variant.id}`;
-
-    setCart((prev) => {
-      const existing = prev.find((i) => i.key === cartKey);
-      if (existing) {
-        return prev.map((i) =>
-          i.key === cartKey ? { ...i, quantity: i.quantity + 1 } : i
-        );
+    setCart((previous) => {
+      const existing = previous.find((item) => item.key === cartKey);
+      if (existing && existing.quantity >= variant.stock) {
+        showToast('Maximum available stock reached', 'warning');
+        return previous;
       }
-      return [
-        ...prev,
-        {
-          key: cartKey,
-          itemGroupId: mappedProduct.Product_Information.item_group_id,
-          variantId: variant.id,
-          title: mappedProduct.Product_Information.title,
-          brand: mappedProduct.Product_Information.brand,
-          color: variant.color,
-          size: variant.size,
-          unitPrice,
-          originalPrice: variant.price,
-          image: variant.image_link,
-          quantity: 1
-        }
-      ];
+      if (existing) return previous.map((item) => item.key === cartKey ? { ...item, quantity: item.quantity + 1, unitPrice, originalPrice: variant.price } : item);
+      return [...previous, {
+        key: cartKey, itemGroupId: mappedProduct.Product_Information.item_group_id,
+        variantId: variant.id, title: mappedProduct.Product_Information.title,
+        brand: mappedProduct.Product_Information.brand, color: variant.color, size: variant.size,
+        unitPrice, originalPrice: variant.price, image: variant.image_link, quantity: 1
+      }];
     });
-
     showToast(`${mappedProduct.Product_Information.title} added to Cart`);
     openCartPage();
   };
 
   const updateCartQty = (key, delta) => {
-    setCart((prev) =>
-      prev
-        .map((item) =>
-          item.key === key ? { ...item, quantity: item.quantity + delta } : item
-        )
-        .filter((item) => item.quantity > 0)
-    );
+    const item = cartReviewItems.find((candidate) => candidate.key === key);
+    if (!item) return;
+    if (delta > 0 && (!item.isAvailable || item.quantity >= item.currentStock)) {
+      showToast('Maximum available stock reached', 'warning');
+      return;
+    }
+    setCart((previous) => previous.map((entry) => entry.key === key ? { ...entry, quantity: entry.quantity + delta } : entry).filter((entry) => entry.quantity > 0));
   };
+
+  useEffect(() => {
+    if (isLoadingProducts || !mappedProducts.length || !cart.length) return;
+    let changed = false;
+    const nextCart = cart.map((item) => {
+      const product = mappedProducts.find((candidate) => candidate.Product_Information.item_group_id === item.itemGroupId);
+      const variant = product?.Variants.find((candidate) => candidate.id === item.variantId);
+      if (!variant) return item;
+      const nextPrice = getVariantPrice(variant);
+      if (nextPrice !== item.unitPrice || variant.price !== item.originalPrice || variant.image_link !== item.image) {
+        changed = true;
+        return { ...item, unitPrice: nextPrice, originalPrice: variant.price, image: variant.image_link, title: product.Product_Information.title, brand: product.Product_Information.brand, color: variant.color, size: variant.size };
+      }
+      return item;
+    });
+    if (changed) {
+      setCart(nextCart);
+      showToast('Catalog prices or product details changed. Please review your cart.', 'warning');
+    }
+  }, [mappedProducts, isLoadingProducts, cart, showToast]);
 
   const toggleWishlist = (itemGroupId, e) => {
     if (e) e.stopPropagation();
@@ -600,71 +688,72 @@ export default function App() {
   };
 
   const handlePlaceOrder = () => {
-    if (cart.length === 0) return;
-    if (
-      !shippingForm.fullName.trim() ||
-      !shippingForm.address.trim() ||
-      !shippingForm.city.trim()
-    ) {
+    if (!cart.length) return;
+    if (isLoadingProducts || cartHasInventoryIssues) {
+      showToast('Review unavailable or over-stock items before checkout.', 'error');
+      return;
+    }
+    if (!shippingForm.fullName.trim() || !shippingForm.address.trim() || !shippingForm.city.trim()) {
       showToast('Please complete your shipping address first', 'error');
       return;
     }
-
     setGlobalLoadingOverlay(true);
-
     setTimeout(() => {
-      const newOrderId = `TRX-${Math.floor(100000 + Math.random() * 900000)}`;
-      const paymentLabel =
-        paymentMethod === 'apple_pay'
-          ? 'Apple Pay •••• 4821'
-          : paymentMethod === 'card'
-          ? 'Credit / Debit Card •••• 8834'
-          : 'Instant Virtual Account';
-
+      const newOrderId = `TRX-DEMO-${Date.now()}`;
+      const paymentLabels = { apple_pay: 'Apple Pay (demo selection)', card: 'Credit / Debit Card (demo selection)', va: 'Virtual Account (demo selection)' };
       const newOrder = {
-        id: newOrderId,
-        date: new Date().toLocaleDateString('en-MY', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric'
-        }),
-        status: 'Processing',
-        subtotal: cartSubtotal,
-        shipping: shippingFee,
-        tax: taxAmount,
-        total: cartTotal,
-        paymentMethod: paymentLabel,
+        id: newOrderId, date: new Date().toLocaleDateString('en-MY', { day: '2-digit', month: 'short', year: 'numeric' }),
+        status: 'Demo • Pending', paymentStatus: 'pending_demo',
+        subtotal: cartSubtotal, shipping: shippingFee, tax: taxAmount, total: cartTotal,
+        paymentMethod: paymentLabels[paymentMethod] || 'Demo payment selection',
         shippingAddress: `${shippingForm.fullName} — ${shippingForm.address}, ${shippingForm.city}`,
-        items: [...cart],
+        items: cartReviewItems.map((item) => ({ ...item, unitPrice: item.currentUnitPrice })),
         timeline: [
-          { title: 'Order Placed', time: 'Just now', done: true },
-          { title: 'Payment Verified', time: 'Completed', done: true },
-          {
-            title: 'Warehouse Packing',
-            time: 'Estimated today',
-            done: false
-          },
-          { title: 'Shipped by Courier', time: 'Estimated tomorrow', done: false }
+          { title: 'Demo order created', time: 'Just now', done: true },
+          { title: 'Payment not processed or verified', time: 'Pending demo', done: false },
+          { title: 'Fulfilment not connected', time: 'Demo only', done: false }
         ]
       };
-
-      setOrders((prev) => [newOrder, ...prev]);
+      setOrders((previous) => [newOrder, ...previous]);
       setCart([]);
       setGlobalLoadingOverlay(false);
       setSelectedOrderId(newOrderId);
       setStandalonePage('orderDetail');
-      showToast('Order placed successfully!');
-    }, 650);
+      showToast('Demo order created. No payment was processed.', 'warning');
+    }, 350);
   };
 
   const handleReorder = (order) => {
-    setCart(order.items.map((item) => ({ ...item })));
+    if (!order || !Array.isArray(order.items)) {
+      showToast('This order cannot be restored.', 'error');
+      return;
+    }
+    const restored = [];
+    let adjusted = 0;
+    order.items.forEach((oldItem) => {
+      const product = mappedProducts.find((candidate) => candidate.Product_Information.item_group_id === oldItem.itemGroupId);
+      const variant = product?.Variants.find((candidate) => candidate.id === oldItem.variantId);
+      if (!isVariantInStock(variant)) { adjusted += 1; return; }
+      const quantity = Math.min(Math.max(1, Number(oldItem.quantity) || 1), variant.stock);
+      if (quantity !== oldItem.quantity) adjusted += 1;
+      restored.push({
+        ...oldItem, key: `${oldItem.itemGroupId}::${oldItem.variantId}`,
+        title: product.Product_Information.title, brand: product.Product_Information.brand,
+        color: variant.color, size: variant.size, unitPrice: getVariantPrice(variant),
+        originalPrice: variant.price, image: variant.image_link, quantity
+      });
+    });
+    if (!restored.length) {
+      showToast('No order items are currently available to reorder.', 'error');
+      return;
+    }
+    setCart(restored);
     pushStandalonePage('cart');
-    showToast('Order items restored to Cart');
+    showToast(adjusted ? `${restored.length} items restored; ${adjusted} unavailable or adjusted.` : 'Order items restored with current prices and stock.');
   };
 
   // ==========================================================================
-  // RENDER: APP PAGES (Home, Shop, Profile)
+  // 8. RENDER PAGE FUNCTIONS (Home, Shop, Profile)
   // ==========================================================================
 
   const renderHomePage = () => {
@@ -817,7 +906,7 @@ export default function App() {
               className="flex gap-3 overflow-x-auto pb-1 ios-scroll-area"
             >
               {flashSaleProducts.map((prod) => {
-                const v = prod.Variants[0];
+                const v = prod.Variants.find((variant) => isSalePriceActive(variant.sale_price, variant.price, variant.sale_price_effective_date)) || prod.Variants[0];
                 const hasDiscount =
                   v?.sale_price !== null &&
                   v?.sale_price !== undefined &&
@@ -871,14 +960,14 @@ export default function App() {
           </div>
         )}
 
-        {/* Popular Products 2-Column Grid (Up to 8 Random Live API Products) */}
+        {/* Popular Products: stable API order (up to 8 items) */}
         <div>
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-[16px] font-bold text-[#1C1C1E] tracking-tight">
               Popular Products
             </h3>
             <span className="text-[12px] text-[#8E8E93]">
-              {popularProducts.length} Random Items
+              {popularProducts.length} Featured Items
               {lastSyncedTime ? ` • ${lastSyncedTime}` : ''}
             </span>
           </div>
@@ -888,15 +977,23 @@ export default function App() {
               const v = prod.Variants[0];
               const groupId = prod.Product_Information.item_group_id;
               const isWished = wishlist.includes(groupId);
-              const inStock =
-                prod.Product_Status.availability?.toLowerCase() === 'in stock';
               const price = v?.sale_price ?? v?.price ?? 0;
 
               return (
                 <div
                   key={groupId}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open ${prod.Product_Information.title} details`}
                   onClick={() => openProductDetail(groupId)}
-                  className="bg-white rounded-[22px] p-3 shadow-[0_2px_8px_rgba(0,0,0,0.03)] border border-black/[0.04] flex flex-col justify-between active:scale-[0.98] transition-transform cursor-pointer"
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      openProductDetail(groupId);
+                    }
+                  }}
+                  className="bg-white rounded-[22px] p-3 shadow-[0_2px_8px_rgba(0,0,0,0.03)] border border-black/[0.04] flex flex-col justify-between active:scale-[0.98] transition-transform cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#007AFF]"
                 >
                   <div>
                     {/* //wadahgambar */}
@@ -1072,14 +1169,22 @@ export default function App() {
               const v = prod.Variants[0];
               const groupId = prod.Product_Information.item_group_id;
               const isWished = wishlist.includes(groupId);
-              const inStock =
-                prod.Product_Status.availability?.toLowerCase() === 'in stock';
 
               return (
                 <div
                   key={groupId}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open ${prod.Product_Information.title} details`}
                   onClick={() => openProductDetail(groupId)}
-                  className="bg-white rounded-[22px] p-3 shadow-[0_2px_8px_rgba(0,0,0,0.03)] border border-black/[0.04] flex flex-col justify-between active:scale-[0.98] transition-transform cursor-pointer"
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return;
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      openProductDetail(groupId);
+                    }
+                  }}
+                  className="bg-white rounded-[22px] p-3 shadow-[0_2px_8px_rgba(0,0,0,0.03)] border border-black/[0.04] flex flex-col justify-between active:scale-[0.98] transition-transform cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#007AFF]"
                 >
                   <div>
                     {/* //wadahgambar */}
@@ -1146,20 +1251,20 @@ export default function App() {
       <div className="px-4 pt-3 pb-6 space-y-6">
         {/* Member Profile Card */}
         <div className="bg-white rounded-[24px] p-4 shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-black/[0.04] flex items-center gap-3.5">
-          <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-[#007AFF] to-[#5AC8FA] flex items-center justify-center text-white text-[22px] font-bold shrink-0">
-            AR
+          <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-[#007AFF] to-[#5AC8FA] flex items-center justify-center text-white text-[22px] font-bold shrink-0" aria-label="Guest profile">
+            {(shippingForm.fullName.trim() || 'Guest').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('')}
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5">
               <h2 className="text-[18px] font-bold text-[#1C1C1E] truncate">
-                {shippingForm.fullName}
+                {shippingForm.fullName || 'Guest'}
               </h2>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#007AFF]/10 text-[#007AFF]">
-                MEMBER
+                GUEST
               </span>
             </div>
             <p className="text-[13px] text-[#8E8E93] truncate">
-              alex.rivera@icloud.com
+              Guest checkout • No account connected
             </p>
             <p className="text-[12px] text-[#34C759] font-medium mt-0.5">
               {wishlist.length} Saved Items • {orders.length} Orders
@@ -1293,11 +1398,11 @@ export default function App() {
   };
 
   // ==========================================================================
-  // RENDER: STANDALONE PAGES (ProductDetail, Cart, Checkout, OrderDetail)
+  // 9. RENDER STANDALONE PAGES (ProductDetail, Cart, Checkout, OrderDetail)
   // ==========================================================================
 
   const renderProductDetailPage = () => {
-    if (!selectedProduct) return null;
+    if (!selectedProduct) return <div className="px-6 pt-16 pb-10 text-center space-y-3"><AlertCircle className="w-8 h-8 text-[#8E8E93] mx-auto" /><h2 className="text-[18px] font-bold text-[#1C1C1E]">Product not found</h2><p className="text-[13px] text-[#8E8E93]">This product is no longer available in the current catalog.</p><button onClick={() => switchMainTab('shop')} className="px-5 py-2.5 rounded-full bg-[#007AFF] text-white text-[14px] font-semibold">Back to Shop</button></div>;
 
     const info = selectedProduct.Product_Information;
     const status = selectedProduct.Product_Status;
@@ -1311,7 +1416,7 @@ export default function App() {
       ...(currentVariant.additional_image_link || [])
     ];
     const activeImage = galleryImages[selectedImageIdx] || galleryImages[0];
-    const isAvailable = status.availability?.toLowerCase() === 'in stock';
+    const isAvailable = isVariantInStock(currentVariant);
 
     const activeCustomLabels = Object.values(labels).filter(Boolean);
 
@@ -1340,7 +1445,7 @@ export default function App() {
                   isAvailable ? 'bg-[#34C759]' : 'bg-white'
                 }`}
               />
-              {status.availability} ({status.quantity_to_sell_on_facebook})
+              {currentVariant.availability} ({currentVariant.stock})
             </span>
             <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/85 backdrop-blur-md text-[#1C1C1E] uppercase">
               {status.condition}
@@ -1461,8 +1566,8 @@ export default function App() {
                         </p>
                       </div>
                       <p className="text-[11px] text-[#8E8E93] truncate mt-0.5">
-                        {v.size} •{' '}
-                        {formatCompactMYR(v.sale_price ?? v.price)}
+                        {v.size} • {v.availability === 'in stock' ? `${v.stock} in stock` : 'Out of stock'} •{' '}
+                        {formatCompactMYR(getVariantPrice(v))}
                       </p>
                     </div>
                   </button>
@@ -1553,9 +1658,11 @@ export default function App() {
           </button>
         </div>
 
+        {cartHasInventoryIssues && <div role="alert" className="rounded-2xl border border-[#FF3B30]/20 bg-[#FF3B30]/5 p-3 text-[13px] text-[#B42318]">Some items are unavailable or exceed current stock. Adjust quantities or remove them before checkout.</div>}
+        {cartPriceChanged && <div role="status" className="rounded-2xl border border-[#FF9500]/20 bg-[#FF9500]/10 p-3 text-[13px] text-[#8A4B08]">Catalog pricing changed. Review the updated prices and total.</div>}
         {/* Cart Items List */}
         <div className="bg-white rounded-[22px] overflow-hidden shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-black/[0.04] divide-y divide-[#E5E5EA]/70">
-          {cart.map((item) => (
+          {cartReviewItems.map((item) => (
             <div key={item.key} className="p-3.5 flex items-center gap-3">
               {/* //wadahgambar */}
               <div className="w-16 h-16 aspect-square rounded-2xl overflow-hidden bg-[#F2F2F7] shrink-0">
@@ -1577,8 +1684,10 @@ export default function App() {
                   {item.color} • {item.size}
                 </p>
                 <p className="text-[14px] font-bold text-[#1C1C1E] mt-0.5">
-                  {formatMYR(item.unitPrice * item.quantity)}
+                  {formatMYR(item.currentUnitPrice * item.quantity)}
                 </p>
+                {!item.isAvailable && <p className="text-[11px] font-semibold text-[#FF3B30]">Unavailable / out of stock</p>}
+                {item.isAvailable && item.quantity > item.currentStock && <p className="text-[11px] font-semibold text-[#FF3B30]">Only {item.currentStock} available</p>}
               </div>
 
               <div className="flex items-center bg-[#F2F2F7] rounded-full p-1 border border-black/[0.04]">
@@ -1594,8 +1703,9 @@ export default function App() {
                 </span>
                 <button
                   onClick={() => updateCartQty(item.key, 1)}
-                  className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-[#1C1C1E] shadow-2xs active:scale-90"
-                  aria-label="Increase"
+                  disabled={!item.isAvailable || item.quantity >= item.currentStock}
+                  className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-[#1C1C1E] shadow-2xs active:scale-90 disabled:opacity-40"
+                  aria-label={`Increase quantity of ${item.title}`}
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -1618,14 +1728,13 @@ export default function App() {
               {shippingFee === 0 ? 'FREE' : formatMYR(shippingFee)}
             </span>
           </div>
+          <div className="flex justify-between text-[14px] text-[#8E8E93]">
+            <span>Estimated Tax ({Math.round(PRICING_CONFIG.taxRate * 100)}%)</span>
+            <span className="font-semibold text-[#1C1C1E]">{formatMYR(taxAmount)}</span>
+          </div>
           <div className="pt-2 border-t border-[#E5E5EA] flex justify-between items-baseline">
-            <span className="text-[15px] font-bold text-[#1C1C1E]">
-              Estimated Total
-            </span>
-            {renderPriceBadge(
-              cartSubtotal + shippingFee,
-              'text-[20px] font-extrabold text-[#1C1C1E]'
-            )}
+            <span className="text-[15px] font-bold text-[#1C1C1E]">Estimated Total</span>
+            {renderPriceBadge(cartTotal, 'text-[20px] font-extrabold text-[#1C1C1E]')}
           </div>
         </div>
       </div>
@@ -1641,7 +1750,7 @@ export default function App() {
             Order Summary ({cartCount} Items)
           </h3>
           <div className="bg-white rounded-[22px] p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-black/[0.04] space-y-2.5">
-            {cart.map((item) => (
+            {cartReviewItems.map((item) => (
               <div
                 key={item.key}
                 className="flex items-center justify-between text-[13px]"
@@ -1650,12 +1759,13 @@ export default function App() {
                   {item.quantity}x {item.title} ({item.color})
                 </span>
                 <span className="font-bold text-[#1C1C1E] shrink-0">
-                  {formatMYR(item.unitPrice * item.quantity)}
+                  {formatMYR(item.currentUnitPrice * item.quantity)}
                 </span>
               </div>
             ))}
           </div>
         </div>
+        {cartHasInventoryIssues && <div role="alert" className="rounded-2xl border border-[#FF3B30]/20 bg-[#FF3B30]/5 p-3 text-[13px] text-[#B42318]">Checkout is blocked until unavailable or over-stock items are corrected.</div>}
 
         {/* Shipping Form */}
         <div>
@@ -1664,12 +1774,8 @@ export default function App() {
           </h3>
           <div className="bg-white rounded-[22px] overflow-hidden shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-black/[0.04] divide-y divide-[#E5E5EA]/70">
             <div className="px-4 py-2.5 flex items-center justify-between gap-3">
-              <label className="text-[13px] font-medium text-[#8E8E93] w-20">
-                Recipient
-              </label>
-              <input
-                type="text"
-                value={shippingForm.fullName}
+              <label htmlFor="shipping-recipient" className="text-[13px] font-medium text-[#8E8E93] w-20">Recipient</label>
+              <input id="shipping-recipient" aria-label="Recipient name" type="text" value={shippingForm.fullName}
                 onChange={(e) =>
                   setShippingForm({ ...shippingForm, fullName: e.target.value })
                 }
@@ -1677,12 +1783,8 @@ export default function App() {
               />
             </div>
             <div className="px-4 py-2.5 flex items-center justify-between gap-3">
-              <label className="text-[13px] font-medium text-[#8E8E93] w-20">
-                Address
-              </label>
-              <input
-                type="text"
-                value={shippingForm.address}
+              <label htmlFor="shipping-address" className="text-[13px] font-medium text-[#8E8E93] w-20">Address</label>
+              <input id="shipping-address" aria-label="Shipping address" type="text" value={shippingForm.address}
                 onChange={(e) =>
                   setShippingForm({ ...shippingForm, address: e.target.value })
                 }
@@ -1690,12 +1792,8 @@ export default function App() {
               />
             </div>
             <div className="px-4 py-2.5 flex items-center justify-between gap-3">
-              <label className="text-[13px] font-medium text-[#8E8E93] w-20">
-                City / Post
-              </label>
-              <input
-                type="text"
-                value={shippingForm.city}
+              <label htmlFor="shipping-city" className="text-[13px] font-medium text-[#8E8E93] w-20">City / Post</label>
+              <input id="shipping-city" aria-label="City and postal code" type="text" value={shippingForm.city}
                 onChange={(e) =>
                   setShippingForm({ ...shippingForm, city: e.target.value })
                 }
@@ -1715,17 +1813,17 @@ export default function App() {
               {
                 id: 'apple_pay',
                 title: 'Apple Pay',
-                sub: 'Instant biometric authentication •••• 4821'
+                sub: 'Demo selection only — no payment is processed'
               },
               {
                 id: 'card',
                 title: 'Credit / Debit Card',
-                sub: 'Visa / Mastercard •••• 8834'
+                sub: 'Demo selection only — no card is charged'
               },
               {
                 id: 'va',
                 title: 'Instant Virtual Account',
-                sub: 'Automated 24/7 verification'
+                sub: 'Demo selection only — no account is created'
               }
             ].map((m) => {
               const selected = paymentMethod === m.id;
@@ -1771,7 +1869,7 @@ export default function App() {
             </span>
           </div>
           <div className="flex justify-between text-[14px] text-[#8E8E93]">
-            <span>Tax (11%)</span>
+            <span>Tax ({Math.round(PRICING_CONFIG.taxRate * 100)}%)</span>
             <span className="text-[#1C1C1E] font-medium">
               {formatMYR(taxAmount)}
             </span>
@@ -1787,16 +1885,19 @@ export default function App() {
           </div>
         </div>
 
-        <div className="flex items-center justify-center gap-1.5 text-[12px] text-[#8E8E93]">
-          <ShieldCheck className="w-4 h-4 text-[#34C759]" />
-          <span>End-to-end encrypted checkout</span>
+        <div role="note" className="flex items-center justify-center gap-1.5 text-[12px] text-[#8E8E93]">
+          <Info className="w-4 h-4 text-[#8E8E93]" />
+          <span>Demo checkout only. No payment is processed or verified.</span>
         </div>
       </div>
     );
   };
 
   const renderOrderDetailPage = () => {
-    if (!selectedOrder) return null;
+    if (!selectedOrder) return <div className="px-6 pt-16 pb-10 text-center space-y-3"><AlertCircle className="w-8 h-8 text-[#8E8E93] mx-auto" /><h2 className="text-[18px] font-bold text-[#1C1C1E]">Order not found</h2><p className="text-[13px] text-[#8E8E93]">The selected order could not be found in local order history.</p><button onClick={() => switchMainTab('profile')} className="px-5 py-2.5 rounded-full bg-[#007AFF] text-white text-[14px] font-semibold">Back to Profile</button></div>;
+    const orderTimeline = Array.isArray(selectedOrder.timeline) && selectedOrder.timeline.length
+      ? selectedOrder.timeline
+      : [{ title: 'Order saved locally', time: selectedOrder.date || 'Date unavailable', done: true }];
 
     return (
       <div className="px-4 pt-3 pb-8 space-y-5">
@@ -1827,8 +1928,8 @@ export default function App() {
             Shipment Status
           </h3>
           <div className="bg-white rounded-[22px] p-4 shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-black/[0.04] space-y-4">
-            {selectedOrder.timeline.map((step, idx) => {
-              const isLast = idx === selectedOrder.timeline.length - 1;
+            {orderTimeline.map((step, idx) => {
+              const isLast = idx === orderTimeline.length - 1;
               return (
                 <div key={step.title} className="relative flex gap-3.5">
                   {!isLast && (
@@ -1920,9 +2021,13 @@ export default function App() {
               {formatMYR(selectedOrder.tax)}
             </span>
           </div>
+          <div className="flex justify-between">
+            <span className="text-[#8E8E93]">Shipping</span>
+            <span className="text-[#1C1C1E]">{formatMYR(selectedOrder.shipping)}</span>
+          </div>
           <div className="pt-2 border-t border-[#E5E5EA] flex justify-between items-baseline">
             <span className="text-[15px] font-bold text-[#1C1C1E]">
-              Total Paid
+              Order Total (Demo)
             </span>
             {renderPriceBadge(
               selectedOrder.total,
@@ -1935,7 +2040,7 @@ export default function App() {
   };
 
   // ==========================================================================
-  // RENDER: OVERLAYS SYSTEM
+  // 10. OVERLAY RENDERERS
   // (Modal, BottomSheet, Drawer, Dialog, Popover, Tooltip, Toast, Loading)
   // ==========================================================================
 
@@ -1945,7 +2050,7 @@ export default function App() {
         {/* 1. TOAST */}
         {toast && (
           <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[70] pointer-events-none">
-            <div className="flex items-center gap-2 bg-[#1C1C1E]/95 text-white backdrop-blur-xl px-4 py-2.5 rounded-full shadow-lg border border-white/10 whitespace-nowrap">
+            <div role="status" aria-live="polite" className="flex items-center gap-2 bg-[#1C1C1E]/95 text-white backdrop-blur-xl px-4 py-2.5 rounded-full shadow-lg border border-white/10 whitespace-nowrap">
               {toast.type === 'error' ? (
                 <AlertCircle className="w-4 h-4 text-[#FF3B30] shrink-0" />
               ) : (
@@ -2091,6 +2196,7 @@ export default function App() {
             className="absolute inset-0 z-[60] bg-black/35 backdrop-blur-[2px] flex items-end"
           >
             <div
+              role="dialog" aria-modal="true" aria-label="Options panel" tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
               className="w-full bg-[#F2F2F7] rounded-t-[28px] p-5 pb-8 shadow-2xl space-y-4 max-h-[80%] overflow-y-auto ios-scroll-area"
             >
@@ -2238,17 +2344,13 @@ export default function App() {
                     <div className="p-3.5 flex justify-between">
                       <span className="text-[#8E8E93]">Availability</span>
                       <span className="font-semibold text-[#34C759]">
-                        {selectedProduct.Product_Status.availability}
+                        {selectedProduct.Variants.some(isVariantInStock) ? 'in stock' : 'out of stock'}
                       </span>
                     </div>
                     <div className="p-3.5 flex justify-between">
                       <span className="text-[#8E8E93]">Stock Qty</span>
                       <span className="font-semibold text-[#1C1C1E]">
-                        {
-                          selectedProduct.Product_Status
-                            .quantity_to_sell_on_facebook
-                        }{' '}
-                        units
+                        {selectedProduct.Product_Status.quantity_to_sell_on_facebook} units total across variants
                       </span>
                     </div>
                   </div>
@@ -2265,6 +2367,7 @@ export default function App() {
             className="absolute inset-0 z-[62] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-5"
           >
             <div
+              role="dialog" aria-modal="true" aria-labelledby="active-modal-title" tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-[360px] bg-white rounded-[26px] p-5 shadow-2xl space-y-3"
             >
@@ -2273,7 +2376,7 @@ export default function App() {
                   <p className="text-[11px] font-bold uppercase tracking-wider text-[#007AFF]">
                     {activeModal.subtitle}
                   </p>
-                  <h3 className="text-[18px] font-bold text-[#1C1C1E]">
+                  <h3 id="active-modal-title" className="text-[18px] font-bold text-[#1C1C1E]">
                     {activeModal.title}
                   </h3>
                 </div>
@@ -2304,11 +2407,12 @@ export default function App() {
             className="absolute inset-0 z-[65] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-6"
           >
             <div
+              role="dialog" aria-modal="true" aria-labelledby="active-dialog-title" tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-[300px] bg-white/95 backdrop-blur-xl rounded-[22px] overflow-hidden shadow-2xl text-center"
             >
               <div className="p-5 space-y-1.5">
-                <h3 className="text-[17px] font-bold text-[#1C1C1E]">
+                <h3 id="active-dialog-title" className="text-[17px] font-bold text-[#1C1C1E]">
                   {activeDialog.title}
                 </h3>
                 <p className="text-[13px] text-[#3A3A3C] leading-snug">
@@ -2357,7 +2461,7 @@ export default function App() {
   };
 
   // ==========================================================================
-  // ROOT VIEWPORT & EXACT TREE STRUCTURE
+  // 11. ROOT VIEWPORT & APPLICATION SHELL
   // ==========================================================================
 
   const getStandaloneHeaderTitle = () => {
@@ -2597,10 +2701,7 @@ export default function App() {
                             selectedProduct.Variants[0]
                         )
                       }
-                      disabled={
-                        selectedProduct.Product_Status.availability?.toLowerCase() !==
-                        'in stock'
-                      }
+                      disabled={!isVariantInStock(selectedProduct.Variants[selectedVariantIdx] || selectedProduct.Variants[0])}
                       className="w-full h-[46px] px-6 rounded-full bg-[#007AFF] text-white text-[16px] font-bold flex items-center justify-center gap-2 shadow-[0_4px_14px_rgba(0,122,255,0.32)] active:scale-[0.98] transition-transform disabled:bg-[#E5E5EA] disabled:text-[#8E8E93] disabled:shadow-none"
                     >
                       <ShoppingBag className="w-4 h-4 stroke-[2.3]" />
@@ -2634,11 +2735,11 @@ export default function App() {
                   {standalonePage === 'checkout' && (
                     <button
                       onClick={handlePlaceOrder}
-                      disabled={cart.length === 0}
+                      disabled={cart.length === 0 || isLoadingProducts || cartHasInventoryIssues}
                       className="w-full h-[46px] px-6 rounded-full bg-[#1C1C1E] text-white text-[16px] font-bold flex items-center justify-center gap-2 shadow-[0_4px_14px_rgba(0,0,0,0.2)] active:scale-[0.98] transition-transform disabled:opacity-50"
                     >
                       <span className="inline-flex items-baseline gap-1">
-                        <span>Pay Now •</span>
+                        <span>Place Demo Order •</span>
                         {renderPriceBadge(cartTotal, 'text-[16px] font-bold')}
                       </span>
                     </button>
