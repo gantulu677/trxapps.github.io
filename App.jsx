@@ -336,6 +336,19 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  useEffect(() => {
+    if (!activeModal && !activeDialog && !activeBottomSheet && !isDrawerOpen) return;
+    const onKeyDown = (event) => {
+      if (event.key !== 'Escape') return;
+      if (activeDialog) setActiveDialog(null);
+      else if (activeModal) setActiveModal(null);
+      else if (activeBottomSheet) setActiveBottomSheet(null);
+      else if (isDrawerOpen) setIsDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeModal, activeDialog, activeBottomSheet, isDrawerOpen]);
+
   // --------------------------------------------------------------------------
   // 4. PERSISTENT CART, ORDERS, WISHLIST & SHIPPING STATE
   // --------------------------------------------------------------------------
@@ -446,6 +459,18 @@ export default function App() {
     product.Product_Information.item_group_id === selectedGroupId
   ) || null, [mappedProducts, selectedGroupId]);
   const selectedOrder = useMemo(() => orders.find((order) => order.id === selectedOrderId) || null, [orders, selectedOrderId]);
+
+  useEffect(() => {
+    if (!selectedProduct) return;
+    if (selectedVariantIdx >= selectedProduct.Variants.length) {
+      setSelectedVariantIdx(0);
+      setSelectedImageIdx(0);
+      return;
+    }
+    const currentVariant = selectedProduct.Variants[selectedVariantIdx];
+    const imageCount = 1 + (currentVariant?.additional_image_link?.length || 0);
+    if (selectedImageIdx >= imageCount) setSelectedImageIdx(0);
+  }, [selectedProduct, selectedVariantIdx, selectedImageIdx]);
   const cartReviewItems = useMemo(() => cart.map((item) => {
     const product = mappedProducts.find((candidate) => candidate.Product_Information.item_group_id === item.itemGroupId);
     const variant = product?.Variants.find((candidate) => candidate.id === item.variantId);
@@ -654,7 +679,7 @@ export default function App() {
   };
 
   // ==========================================================================
-  // RENDER: APP PAGES (Home, Shop, Profile)
+  // 8. RENDER PAGE FUNCTIONS (Home, Shop, Profile)
   // ==========================================================================
 
   const renderHomePage = () => {
@@ -885,8 +910,17 @@ export default function App() {
               return (
                 <div
                   key={groupId}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open ${prod.Product_Information.title} details`}
                   onClick={() => openProductDetail(groupId)}
-                  className="bg-white rounded-[22px] p-3 shadow-[0_2px_8px_rgba(0,0,0,0.03)] border border-black/[0.04] flex flex-col justify-between active:scale-[0.98] transition-transform cursor-pointer"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      openProductDetail(groupId);
+                    }
+                  }}
+                  className="bg-white rounded-[22px] p-3 shadow-[0_2px_8px_rgba(0,0,0,0.03)] border border-black/[0.04] flex flex-col justify-between active:scale-[0.98] transition-transform cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#007AFF]"
                 >
                   <div>
                     {/* //wadahgambar */}
@@ -1068,8 +1102,17 @@ export default function App() {
               return (
                 <div
                   key={groupId}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Open ${prod.Product_Information.title} details`}
                   onClick={() => openProductDetail(groupId)}
-                  className="bg-white rounded-[22px] p-3 shadow-[0_2px_8px_rgba(0,0,0,0.03)] border border-black/[0.04] flex flex-col justify-between active:scale-[0.98] transition-transform cursor-pointer"
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      openProductDetail(groupId);
+                    }
+                  }}
+                  className="bg-white rounded-[22px] p-3 shadow-[0_2px_8px_rgba(0,0,0,0.03)] border border-black/[0.04] flex flex-col justify-between active:scale-[0.98] transition-transform cursor-pointer focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#007AFF]"
                 >
                   <div>
                     {/* //wadahgambar */}
@@ -1283,7 +1326,7 @@ export default function App() {
   };
 
   // ==========================================================================
-  // RENDER: STANDALONE PAGES (ProductDetail, Cart, Checkout, OrderDetail)
+  // 9. RENDER STANDALONE PAGES (ProductDetail, Cart, Checkout, OrderDetail)
   // ==========================================================================
 
   const renderProductDetailPage = () => {
@@ -1922,7 +1965,7 @@ export default function App() {
   };
 
   // ==========================================================================
-  // RENDER: OVERLAYS SYSTEM
+  // 10. OVERLAY RENDERERS
   // (Modal, BottomSheet, Drawer, Dialog, Popover, Tooltip, Toast, Loading)
   // ==========================================================================
 
@@ -1932,7 +1975,7 @@ export default function App() {
         {/* 1. TOAST */}
         {toast && (
           <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[70] pointer-events-none">
-            <div className="flex items-center gap-2 bg-[#1C1C1E]/95 text-white backdrop-blur-xl px-4 py-2.5 rounded-full shadow-lg border border-white/10 whitespace-nowrap">
+            <div role="status" aria-live="polite" className="flex items-center gap-2 bg-[#1C1C1E]/95 text-white backdrop-blur-xl px-4 py-2.5 rounded-full shadow-lg border border-white/10 whitespace-nowrap">
               {toast.type === 'error' ? (
                 <AlertCircle className="w-4 h-4 text-[#FF3B30] shrink-0" />
               ) : (
@@ -2248,6 +2291,7 @@ export default function App() {
             className="absolute inset-0 z-[62] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-5"
           >
             <div
+              role="dialog" aria-modal="true" aria-labelledby="active-modal-title" tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-[360px] bg-white rounded-[26px] p-5 shadow-2xl space-y-3"
             >
@@ -2256,7 +2300,7 @@ export default function App() {
                   <p className="text-[11px] font-bold uppercase tracking-wider text-[#007AFF]">
                     {activeModal.subtitle}
                   </p>
-                  <h3 className="text-[18px] font-bold text-[#1C1C1E]">
+                  <h3 id="active-modal-title" className="text-[18px] font-bold text-[#1C1C1E]">
                     {activeModal.title}
                   </h3>
                 </div>
@@ -2287,11 +2331,12 @@ export default function App() {
             className="absolute inset-0 z-[65] bg-black/40 backdrop-blur-[2px] flex items-center justify-center p-6"
           >
             <div
+              role="dialog" aria-modal="true" aria-labelledby="active-dialog-title" tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
               className="w-full max-w-[300px] bg-white/95 backdrop-blur-xl rounded-[22px] overflow-hidden shadow-2xl text-center"
             >
               <div className="p-5 space-y-1.5">
-                <h3 className="text-[17px] font-bold text-[#1C1C1E]">
+                <h3 id="active-dialog-title" className="text-[17px] font-bold text-[#1C1C1E]">
                   {activeDialog.title}
                 </h3>
                 <p className="text-[13px] text-[#3A3A3C] leading-snug">
@@ -2340,7 +2385,7 @@ export default function App() {
   };
 
   // ==========================================================================
-  // ROOT VIEWPORT & EXACT TREE STRUCTURE
+  // 11. ROOT VIEWPORT & APPLICATION SHELL
   // ==========================================================================
 
   const getStandaloneHeaderTitle = () => {
@@ -2580,10 +2625,7 @@ export default function App() {
                             selectedProduct.Variants[0]
                         )
                       }
-                      disabled={
-                        selectedProduct.Product_Status.availability?.toLowerCase() !==
-                        'in stock'
-                      }
+                      disabled={!isVariantInStock(selectedProduct.Variants[selectedVariantIdx] || selectedProduct.Variants[0])}
                       className="w-full h-[46px] px-6 rounded-full bg-[#007AFF] text-white text-[16px] font-bold flex items-center justify-center gap-2 shadow-[0_4px_14px_rgba(0,122,255,0.32)] active:scale-[0.98] transition-transform disabled:bg-[#E5E5EA] disabled:text-[#8E8E93] disabled:shadow-none"
                     >
                       <ShoppingBag className="w-4 h-4 stroke-[2.3]" />
