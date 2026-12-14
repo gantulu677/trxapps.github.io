@@ -1543,9 +1543,11 @@ export default function App() {
           </button>
         </div>
 
+        {cartHasInventoryIssues && <div role="alert" className="rounded-2xl border border-[#FF3B30]/20 bg-[#FF3B30]/5 p-3 text-[13px] text-[#B42318]">Some items are unavailable or exceed current stock. Adjust quantities or remove them before checkout.</div>}
+        {cartPriceChanged && <div role="status" className="rounded-2xl border border-[#FF9500]/20 bg-[#FF9500]/10 p-3 text-[13px] text-[#8A4B08]">Catalog pricing changed. Review the updated prices and total.</div>}
         {/* Cart Items List */}
         <div className="bg-white rounded-[22px] overflow-hidden shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-black/[0.04] divide-y divide-[#E5E5EA]/70">
-          {cart.map((item) => (
+          {cartReviewItems.map((item) => (
             <div key={item.key} className="p-3.5 flex items-center gap-3">
               {/* //wadahgambar */}
               <div className="w-16 h-16 aspect-square rounded-2xl overflow-hidden bg-[#F2F2F7] shrink-0">
@@ -1567,8 +1569,10 @@ export default function App() {
                   {item.color} • {item.size}
                 </p>
                 <p className="text-[14px] font-bold text-[#1C1C1E] mt-0.5">
-                  {formatMYR(item.unitPrice * item.quantity)}
+                  {formatMYR(item.currentUnitPrice * item.quantity)}
                 </p>
+                {!item.isAvailable && <p className="text-[11px] font-semibold text-[#FF3B30]">Unavailable / out of stock</p>}
+                {item.isAvailable && item.quantity > item.currentStock && <p className="text-[11px] font-semibold text-[#FF3B30]">Only {item.currentStock} available</p>}
               </div>
 
               <div className="flex items-center bg-[#F2F2F7] rounded-full p-1 border border-black/[0.04]">
@@ -1584,8 +1588,9 @@ export default function App() {
                 </span>
                 <button
                   onClick={() => updateCartQty(item.key, 1)}
-                  className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-[#1C1C1E] shadow-2xs active:scale-90"
-                  aria-label="Increase"
+                  disabled={!item.isAvailable || item.quantity >= item.currentStock}
+                  className="w-7 h-7 rounded-full bg-white flex items-center justify-center text-[#1C1C1E] shadow-2xs active:scale-90 disabled:opacity-40"
+                  aria-label={`Increase quantity of ${item.title}`}
                 >
                   <Plus className="w-3.5 h-3.5" />
                 </button>
@@ -1608,14 +1613,13 @@ export default function App() {
               {shippingFee === 0 ? 'FREE' : formatMYR(shippingFee)}
             </span>
           </div>
+          <div className="flex justify-between text-[14px] text-[#8E8E93]">
+            <span>Estimated Tax ({Math.round(PRICING_CONFIG.taxRate * 100)}%)</span>
+            <span className="font-semibold text-[#1C1C1E]">{formatMYR(taxAmount)}</span>
+          </div>
           <div className="pt-2 border-t border-[#E5E5EA] flex justify-between items-baseline">
-            <span className="text-[15px] font-bold text-[#1C1C1E]">
-              Estimated Total
-            </span>
-            {renderPriceBadge(
-              cartSubtotal + shippingFee,
-              'text-[20px] font-extrabold text-[#1C1C1E]'
-            )}
+            <span className="text-[15px] font-bold text-[#1C1C1E]">Estimated Total</span>
+            {renderPriceBadge(cartTotal, 'text-[20px] font-extrabold text-[#1C1C1E]')}
           </div>
         </div>
       </div>
@@ -1631,7 +1635,7 @@ export default function App() {
             Order Summary ({cartCount} Items)
           </h3>
           <div className="bg-white rounded-[22px] p-3.5 shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-black/[0.04] space-y-2.5">
-            {cart.map((item) => (
+            {cartReviewItems.map((item) => (
               <div
                 key={item.key}
                 className="flex items-center justify-between text-[13px]"
@@ -1640,12 +1644,13 @@ export default function App() {
                   {item.quantity}x {item.title} ({item.color})
                 </span>
                 <span className="font-bold text-[#1C1C1E] shrink-0">
-                  {formatMYR(item.unitPrice * item.quantity)}
+                  {formatMYR(item.currentUnitPrice * item.quantity)}
                 </span>
               </div>
             ))}
           </div>
         </div>
+        {cartHasInventoryIssues && <div role="alert" className="rounded-2xl border border-[#FF3B30]/20 bg-[#FF3B30]/5 p-3 text-[13px] text-[#B42318]">Checkout is blocked until unavailable or over-stock items are corrected.</div>}
 
         {/* Shipping Form */}
         <div>
@@ -1654,12 +1659,8 @@ export default function App() {
           </h3>
           <div className="bg-white rounded-[22px] overflow-hidden shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-black/[0.04] divide-y divide-[#E5E5EA]/70">
             <div className="px-4 py-2.5 flex items-center justify-between gap-3">
-              <label className="text-[13px] font-medium text-[#8E8E93] w-20">
-                Recipient
-              </label>
-              <input
-                type="text"
-                value={shippingForm.fullName}
+              <label htmlFor="shipping-recipient" className="text-[13px] font-medium text-[#8E8E93] w-20">Recipient</label>
+              <input id="shipping-recipient" aria-label="Recipient name" type="text" value={shippingForm.fullName}
                 onChange={(e) =>
                   setShippingForm({ ...shippingForm, fullName: e.target.value })
                 }
@@ -1667,12 +1668,8 @@ export default function App() {
               />
             </div>
             <div className="px-4 py-2.5 flex items-center justify-between gap-3">
-              <label className="text-[13px] font-medium text-[#8E8E93] w-20">
-                Address
-              </label>
-              <input
-                type="text"
-                value={shippingForm.address}
+              <label htmlFor="shipping-address" className="text-[13px] font-medium text-[#8E8E93] w-20">Address</label>
+              <input id="shipping-address" aria-label="Shipping address" type="text" value={shippingForm.address}
                 onChange={(e) =>
                   setShippingForm({ ...shippingForm, address: e.target.value })
                 }
@@ -1680,12 +1677,8 @@ export default function App() {
               />
             </div>
             <div className="px-4 py-2.5 flex items-center justify-between gap-3">
-              <label className="text-[13px] font-medium text-[#8E8E93] w-20">
-                City / Post
-              </label>
-              <input
-                type="text"
-                value={shippingForm.city}
+              <label htmlFor="shipping-city" className="text-[13px] font-medium text-[#8E8E93] w-20">City / Post</label>
+              <input id="shipping-city" aria-label="City and postal code" type="text" value={shippingForm.city}
                 onChange={(e) =>
                   setShippingForm({ ...shippingForm, city: e.target.value })
                 }
@@ -1705,17 +1698,17 @@ export default function App() {
               {
                 id: 'apple_pay',
                 title: 'Apple Pay',
-                sub: 'Instant biometric authentication •••• 4821'
+                sub: 'Demo selection only — no payment is processed'
               },
               {
                 id: 'card',
                 title: 'Credit / Debit Card',
-                sub: 'Visa / Mastercard •••• 8834'
+                sub: 'Demo selection only — no card is charged'
               },
               {
                 id: 'va',
                 title: 'Instant Virtual Account',
-                sub: 'Automated 24/7 verification'
+                sub: 'Demo selection only — no account is created'
               }
             ].map((m) => {
               const selected = paymentMethod === m.id;
@@ -1761,7 +1754,7 @@ export default function App() {
             </span>
           </div>
           <div className="flex justify-between text-[14px] text-[#8E8E93]">
-            <span>Tax (11%)</span>
+            <span>Tax ({Math.round(PRICING_CONFIG.taxRate * 100)}%)</span>
             <span className="text-[#1C1C1E] font-medium">
               {formatMYR(taxAmount)}
             </span>
@@ -1777,9 +1770,9 @@ export default function App() {
           </div>
         </div>
 
-        <div className="flex items-center justify-center gap-1.5 text-[12px] text-[#8E8E93]">
-          <ShieldCheck className="w-4 h-4 text-[#34C759]" />
-          <span>End-to-end encrypted checkout</span>
+        <div role="note" className="flex items-center justify-center gap-1.5 text-[12px] text-[#8E8E93]">
+          <Info className="w-4 h-4 text-[#8E8E93]" />
+          <span>Demo checkout only. No payment is processed or verified.</span>
         </div>
       </div>
     );
@@ -1910,9 +1903,13 @@ export default function App() {
               {formatMYR(selectedOrder.tax)}
             </span>
           </div>
+          <div className="flex justify-between">
+            <span className="text-[#8E8E93]">Shipping</span>
+            <span className="text-[#1C1C1E]">{formatMYR(selectedOrder.shipping)}</span>
+          </div>
           <div className="pt-2 border-t border-[#E5E5EA] flex justify-between items-baseline">
             <span className="text-[15px] font-bold text-[#1C1C1E]">
-              Total Paid
+              Order Total (Demo)
             </span>
             {renderPriceBadge(
               selectedOrder.total,
@@ -2620,11 +2617,11 @@ export default function App() {
                   {standalonePage === 'checkout' && (
                     <button
                       onClick={handlePlaceOrder}
-                      disabled={cart.length === 0}
+                      disabled={cart.length === 0 || isLoadingProducts || cartHasInventoryIssues}
                       className="w-full h-[46px] px-6 rounded-full bg-[#1C1C1E] text-white text-[16px] font-bold flex items-center justify-center gap-2 shadow-[0_4px_14px_rgba(0,0,0,0.2)] active:scale-[0.98] transition-transform disabled:opacity-50"
                     >
                       <span className="inline-flex items-baseline gap-1">
-                        <span>Pay Now •</span>
+                        <span>Place Demo Order •</span>
                         {renderPriceBadge(cartTotal, 'text-[16px] font-bold')}
                       </span>
                     </button>
