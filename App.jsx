@@ -11,7 +11,6 @@ import {
   Plus,
   Minus,
   Check,
-  ShieldCheck,
   Truck,
   Sparkles,
   Tag,
@@ -191,12 +190,25 @@ function resolveColorHex(colorName) {
 }
 
 function safeReadStorage(key, fallback, validator = () => true) {
+  let raw = null;
+  const preserveInvalidValue = () => {
+    if (!raw) return;
+    try {
+      const backupKey = `${key}_invalid_backup`;
+      if (!window.localStorage.getItem(backupKey)) window.localStorage.setItem(backupKey, raw);
+    } catch {
+      // Storage may be unavailable or full; keep the safe fallback.
+    }
+  };
   try {
-    const raw = window.localStorage.getItem(key);
+    raw = window.localStorage.getItem(key);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
-    return validator(parsed) ? parsed : fallback;
+    if (validator(parsed)) return parsed;
+    preserveInvalidValue();
+    return fallback;
   } catch {
+    preserveInvalidValue();
     return fallback;
   }
 }
@@ -940,8 +952,6 @@ export default function App() {
               const v = prod.Variants[0];
               const groupId = prod.Product_Information.item_group_id;
               const isWished = wishlist.includes(groupId);
-              const inStock =
-                prod.Product_Status.availability?.toLowerCase() === 'in stock';
               const price = v?.sale_price ?? v?.price ?? 0;
 
               return (
@@ -1134,8 +1144,6 @@ export default function App() {
               const v = prod.Variants[0];
               const groupId = prod.Product_Information.item_group_id;
               const isWished = wishlist.includes(groupId);
-              const inStock =
-                prod.Product_Status.availability?.toLowerCase() === 'in stock';
 
               return (
                 <div
@@ -1862,6 +1870,9 @@ export default function App() {
 
   const renderOrderDetailPage = () => {
     if (!selectedOrder) return <div className="px-6 pt-16 pb-10 text-center space-y-3"><AlertCircle className="w-8 h-8 text-[#8E8E93] mx-auto" /><h2 className="text-[18px] font-bold text-[#1C1C1E]">Order not found</h2><p className="text-[13px] text-[#8E8E93]">The selected order could not be found in local order history.</p><button onClick={() => switchMainTab('profile')} className="px-5 py-2.5 rounded-full bg-[#007AFF] text-white text-[14px] font-semibold">Back to Profile</button></div>;
+    const orderTimeline = Array.isArray(selectedOrder.timeline) && selectedOrder.timeline.length
+      ? selectedOrder.timeline
+      : [{ title: 'Order saved locally', time: selectedOrder.date || 'Date unavailable', done: true }];
 
     return (
       <div className="px-4 pt-3 pb-8 space-y-5">
@@ -1892,8 +1903,8 @@ export default function App() {
             Shipment Status
           </h3>
           <div className="bg-white rounded-[22px] p-4 shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-black/[0.04] space-y-4">
-            {selectedOrder.timeline.map((step, idx) => {
-              const isLast = idx === selectedOrder.timeline.length - 1;
+            {orderTimeline.map((step, idx) => {
+              const isLast = idx === orderTimeline.length - 1;
               return (
                 <div key={step.title} className="relative flex gap-3.5">
                   {!isLast && (
