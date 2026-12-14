@@ -1,890 +1,407 @@
 {
-  "database": {
-    "name": "trx",
-    "description": "TRX Online Store Database",
-    "schema_version": "1.0.0",
-    "engine": "PostgreSQL",
-    "naming_convention": {
-      "table_prefix": "trx_",
-      "primary_key": "id",
-      "primary_key_type": "uuid",
-      "timestamps": [
-        "created_at",
-        "updated_at"
-      ],
-      "timestamp_type": "timestamptz",
-      "timestamp_timezone": "UTC",
-      "updated_at_behavior": "Set updated_at to the current timestamp on every row update."
-    },
-    "conventions": {
-      "monetary_type": "numeric(12,2)",
-      "monetary_currency": "ISO 4217 currency code stored separately",
-      "text_encoding": "UTF-8",
-      "id_generation": "gen_random_uuid()",
-      "backend_authoritative_fields": [
-        "subtotal",
-        "shipping_cost",
-        "discount_amount",
-        "total_amount",
-        "unit_price",
-        "line_total"
-      ],
-      "soft_delete": false
-    },
-    "tables": [
-      {
-        "name": "trx_products",
-        "description": "Katalog produk dan varian produk",
-        "primary_key": {
-          "column": "id",
-          "type": "uuid",
-          "default": "gen_random_uuid()"
+  "database": "public",
+  "version": "1.2",
+  "status": "final",
+  "tables": {
+    "trx_customers": {
+      "description": "Data pelanggan",
+      "columns": {
+        "id": {
+          "type": "UUID",
+          "primary_key": true,
+          "example": "550e8400-e29b-41d4-a716-446655440001"
         },
-        "columns": [
-          {
-            "name": "id",
-            "type": "uuid",
-            "nullable": false,
-            "primary_key": true,
-            "default": "gen_random_uuid()"
-          },
-          {
-            "name": "item_group_id",
-            "type": "text",
-            "nullable": true,
-            "description": "Identifier untuk mengelompokkan varian produk."
-          },
-          {
-            "name": "product_type",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "title",
-            "type": "text",
-            "nullable": false
-          },
-          {
-            "name": "color",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "image_link",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "size",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "price",
-            "type": "numeric(12,2)",
-            "nullable": false
-          },
-          {
-            "name": "description",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "brand",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "currency",
-            "type": "varchar(3)",
-            "nullable": false,
-            "description": "Kode mata uang ISO 4217."
-          },
-          {
-            "name": "sale_price",
-            "type": "numeric(12,2)",
-            "nullable": true
-          },
-          {
-            "name": "sale_price_effective_date",
-            "type": "text",
-            "nullable": true,
-            "description": "Rentang tanggal promo dari feed sumber; dipertahankan sebagai teks."
-          },
-          {
-            "name": "availability",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "condition",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "link",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "additional_image_links",
-            "type": "text[]",
-            "nullable": false,
-            "default": "'{}'"
-          },
-          {
-            "name": "mpn",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "gtin",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "google_product_category",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "custom_label_0",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "custom_number_0",
-            "type": "numeric(12,2)",
-            "nullable": true
-          },
-          {
-            "name": "custom_data",
-            "type": "jsonb",
-            "nullable": false,
-            "default": "'{}'::jsonb"
-          },
-          {
-            "name": "created_at",
-            "type": "timestamptz",
-            "nullable": false,
-            "default": "now()"
-          },
-          {
-            "name": "updated_at",
-            "type": "timestamptz",
-            "nullable": false,
-            "default": "now()"
-          },
-          {
-            "name": "last_synced_at",
-            "type": "timestamptz",
-            "nullable": true
-          }
-        ],
-        "constraints": [
-          {
-            "name": "trx_products_price_nonnegative",
-            "type": "check",
-            "expression": "price >= 0"
-          },
-          {
-            "name": "trx_products_sale_price_nonnegative",
-            "type": "check",
-            "expression": "sale_price IS NULL OR sale_price >= 0"
-          },
-          {
-            "name": "trx_products_sale_price_not_above_price",
-            "type": "check",
-            "expression": "sale_price IS NULL OR sale_price <= price"
-          },
-          {
-            "name": "trx_products_title_nonempty",
-            "type": "check",
-            "expression": "length(trim(title)) > 0"
-          },
-          {
-            "name": "trx_products_currency_format",
-            "type": "check",
-            "expression": "currency ~ '^[A-Z]{3}$'"
-          }
-        ],
-        "indexes": [
-          {
-            "name": "trx_products_item_group_id_idx",
-            "columns": [
-              "item_group_id"
-            ],
-            "method": "btree"
-          },
-          {
-            "name": "trx_products_product_type_idx",
-            "columns": [
-              "product_type"
-            ],
-            "method": "btree"
-          },
-          {
-            "name": "trx_products_availability_idx",
-            "columns": [
-              "availability"
-            ],
-            "method": "btree"
-          }
-        ],
-        "relationships": [
-          {
-            "type": "one_to_many",
-            "referenced_by": "trx_order_items",
-            "foreign_key": "product_id"
-          }
-        ],
-        "rls": {
-          "enabled": true,
-          "policies": [
-            {
-              "name": "trx_products_public_read",
-              "command": "SELECT",
-              "roles": [
-                "anon",
-                "authenticated"
-              ],
-              "using": "true"
-            },
-            {
-              "name": "trx_products_backend_write",
-              "command": "ALL",
-              "roles": [
-                "service_role"
-              ],
-              "using": "true",
-              "with_check": "true"
-            }
+        "name": {
+          "type": "TEXT",
+          "example": "Budi Santoso"
+        },
+        "email": {
+          "type": "TEXT",
+          "example": "budi@example.com"
+        },
+        "phone": {
+          "type": "TEXT",
+          "example": "+6281234567890"
+        },
+        "password_hash": {
+          "type": "TEXT",
+          "example": "$2b$12$exampleHashedPassword"
+        },
+        "created_at": {
+          "type": "TIMESTAMPTZ",
+          "example": "2026-12-15T10:00:00+08:00"
+        },
+        "updated_at": {
+          "type": "TIMESTAMPTZ",
+          "example": "2026-12-15T10:00:00+08:00"
+        }
+      },
+      "sample_record": {
+        "id": "550e8400-e29b-41d4-a716-446655440001",
+        "name": "Budi Santoso",
+        "email": "budi@example.com",
+        "phone": "+6281234567890",
+        "password_hash": "$2b$12$exampleHashedPassword",
+        "created_at": "2026-12-15T10:00:00+08:00",
+        "updated_at": "2026-12-15T10:00:00+08:00"
+      }
+    },
+    "trx_orders": {
+      "description": "Data transaksi pesanan",
+      "columns": {
+        "id": {
+          "type": "UUID",
+          "primary_key": true,
+          "example": "550e8400-e29b-41d4-a716-446655440002"
+        },
+        "order_number": {
+          "type": "TEXT",
+          "unique": true,
+          "example": "ORD-20261215-0001"
+        },
+        "customer_id": {
+          "type": "UUID",
+          "foreign_key": "trx_customers.id",
+          "example": "550e8400-e29b-41d4-a716-446655440001"
+        },
+        "status": {
+          "type": "TEXT",
+          "example": "processing"
+        },
+        "payment_status": {
+          "type": "TEXT",
+          "example": "paid"
+        },
+        "payment_method": {
+          "type": "TEXT",
+          "example": "bank_transfer"
+        },
+        "shipping_method": {
+          "type": "TEXT",
+          "example": "regular"
+        },
+        "subtotal": {
+          "type": "NUMERIC",
+          "example": 350000
+        },
+        "shipping_cost": {
+          "type": "NUMERIC",
+          "example": 15000
+        },
+        "discount_amount": {
+          "type": "NUMERIC",
+          "example": 25000
+        },
+        "total_amount": {
+          "type": "NUMERIC",
+          "example": 340000
+        },
+        "customer_name": {
+          "type": "TEXT",
+          "example": "Budi Santoso"
+        },
+        "customer_phone": {
+          "type": "TEXT",
+          "example": "+6281234567890"
+        },
+        "shipping_name": {
+          "type": "TEXT",
+          "example": "Budi Santoso"
+        },
+        "shipping_phone": {
+          "type": "TEXT",
+          "example": "+6281234567890"
+        },
+        "shipping_address": {
+          "type": "TEXT",
+          "example": "Jl. Ahmad Yani No. 10, Makassar"
+        },
+        "notes": {
+          "type": "TEXT",
+          "example": "Mohon dikirim sore hari"
+        },
+        "idempotency_key": {
+          "type": "TEXT",
+          "unique": true,
+          "example": "checkout-budi-20261215-001"
+        },
+        "created_at": {
+          "type": "TIMESTAMPTZ",
+          "example": "2026-12-15T10:05:00+08:00"
+        },
+        "updated_at": {
+          "type": "TIMESTAMPTZ",
+          "example": "2026-12-15T10:05:00+08:00"
+        }
+      },
+      "sample_record": {
+        "id": "550e8400-e29b-41d4-a716-446655440002",
+        "order_number": "ORD-20261215-0001",
+        "customer_id": "550e8400-e29b-41d4-a716-446655440001",
+        "status": "processing",
+        "payment_status": "paid",
+        "payment_method": "bank_transfer",
+        "shipping_method": "regular",
+        "subtotal": 350000,
+        "shipping_cost": 15000,
+        "discount_amount": 25000,
+        "total_amount": 340000,
+        "customer_name": "Budi Santoso",
+        "customer_phone": "+6281234567890",
+        "shipping_name": "Budi Santoso",
+        "shipping_phone": "+6281234567890",
+        "shipping_address": "Jl. Ahmad Yani No. 10, Makassar",
+        "notes": "Mohon dikirim sore hari",
+        "idempotency_key": "checkout-budi-20261215-001",
+        "created_at": "2026-12-15T10:05:00+08:00",
+        "updated_at": "2026-12-15T10:05:00+08:00"
+      }
+    },
+    "trx_order_items": {
+      "description": "Detail produk dalam pesanan",
+      "columns": {
+        "id": {
+          "type": "UUID",
+          "primary_key": true,
+          "example": "550e8400-e29b-41d4-a716-446655440003"
+        },
+        "order_id": {
+          "type": "UUID",
+          "foreign_key": "trx_orders.id",
+          "example": "550e8400-e29b-41d4-a716-446655440002"
+        },
+        "product_id": {
+          "type": "TEXT",
+          "foreign_key": "trx_products.id",
+          "example": "TSHIRT-001"
+        },
+        "product_title": {
+          "type": "TEXT",
+          "example": "Premium Basic T-Shirt"
+        },
+        "product_color": {
+          "type": "TEXT",
+          "example": "Black"
+        },
+        "product_size": {
+          "type": "TEXT",
+          "example": "L"
+        },
+        "product_image_link": {
+          "type": "TEXT",
+          "example": "https://example.com/images/tshirt-black.jpg"
+        },
+        "quantity": {
+          "type": "INTEGER",
+          "example": 2
+        },
+        "unit_price": {
+          "type": "NUMERIC",
+          "example": 175000
+        },
+        "line_total": {
+          "type": "NUMERIC",
+          "example": 350000
+        },
+        "created_at": {
+          "type": "TIMESTAMPTZ",
+          "example": "2026-12-15T10:05:00+08:00"
+        },
+        "updated_at": {
+          "type": "TIMESTAMPTZ",
+          "example": "2026-12-15T10:05:00+08:00"
+        }
+      },
+      "sample_record": {
+        "id": "550e8400-e29b-41d4-a716-446655440003",
+        "order_id": "550e8400-e29b-41d4-a716-446655440002",
+        "product_id": "TSHIRT-001",
+        "product_title": "Premium Basic T-Shirt",
+        "product_color": "Black",
+        "product_size": "L",
+        "product_image_link": "https://example.com/images/tshirt-black.jpg",
+        "quantity": 2,
+        "unit_price": 175000,
+        "line_total": 350000,
+        "created_at": "2026-12-15T10:05:00+08:00",
+        "updated_at": "2026-12-15T10:05:00+08:00"
+      }
+    },
+    "trx_products": {
+      "description": "Master data produk",
+      "columns": {
+        "id": {
+          "type": "TEXT",
+          "primary_key": true,
+          "example": "TSHIRT-001"
+        },
+        "item_group_id": {
+          "type": "TEXT",
+          "example": "TSHIRT-BASIC"
+        },
+        "title": {
+          "type": "TEXT",
+          "example": "Premium Basic T-Shirt"
+        },
+        "description": {
+          "type": "TEXT",
+          "example": "Kaos premium berbahan cotton combed 24s"
+        },
+        "availability": {
+          "type": "TEXT",
+          "example": "in stock"
+        },
+        "condition": {
+          "type": "TEXT",
+          "example": "new"
+        },
+        "price": {
+          "type": "NUMERIC",
+          "example": 200000
+        },
+        "sale_price": {
+          "type": "NUMERIC",
+          "example": 175000
+        },
+        "sale_price_effective_date": {
+          "type": "TEXT",
+          "example": "2026-12-01T00:00:00+08:00/2026-12-31T23:59:59+08:00"
+        },
+        "link": {
+          "type": "TEXT",
+          "example": "https://example.com/products/tshirt-001"
+        },
+        "image_link": {
+          "type": "TEXT",
+          "example": "https://example.com/images/tshirt-black.jpg"
+        },
+        "additional_image_link": {
+          "type": "JSONB",
+          "example": [
+            "https://example.com/images/tshirt-front.jpg",
+            "https://example.com/images/tshirt-back.jpg"
           ]
+        },
+        "brand": {
+          "type": "TEXT",
+          "example": "Example Brand"
+        },
+        "color": {
+          "type": "TEXT",
+          "example": "Black"
+        },
+        "size": {
+          "type": "TEXT",
+          "example": "L"
+        },
+        "product_type": {
+          "type": "TEXT",
+          "example": "Apparel > T-Shirts"
+        },
+        "google_product_category": {
+          "type": "TEXT",
+          "example": "Apparel & Accessories > Clothing"
+        },
+        "fb_product_category": {
+          "type": "TEXT",
+          "example": "Clothing"
+        },
+        "gtin": {
+          "type": "TEXT",
+          "example": "8991234567890"
+        },
+        "mpn": {
+          "type": "TEXT",
+          "example": "TSHIRT-001"
+        },
+        "custom_label_0": {
+          "type": "TEXT",
+          "example": "Best Seller"
+        },
+        "custom_label_1": {
+          "type": "TEXT",
+          "example": "Basic Collection"
+        },
+        "custom_label_2": {
+          "type": "TEXT",
+          "example": "Summer"
+        },
+        "custom_label_3": {
+          "type": "TEXT",
+          "example": "Regular"
+        },
+        "custom_label_4": {
+          "type": "TEXT",
+          "example": "2026"
+        },
+        "quantity_to_sell_on_facebook": {
+          "type": "INTEGER",
+          "example": 100
+        },
+        "created_at": {
+          "type": "TIMESTAMPTZ",
+          "example": "2026-12-01T09:00:00+08:00"
+        },
+        "updated_at": {
+          "type": "TIMESTAMPTZ",
+          "example": "2026-12-15T10:00:00+08:00"
+        },
+        "last_synced_at": {
+          "type": "TIMESTAMPTZ",
+          "example": "2026-12-15T10:00:00+08:00"
         }
       },
-      {
-        "name": "trx_customers",
-        "description": "Data akun dan identitas pelanggan terdaftar",
-        "primary_key": {
-          "column": "id",
-          "type": "uuid",
-          "default": "gen_random_uuid()"
-        },
-        "columns": [
-          {
-            "name": "id",
-            "type": "uuid",
-            "nullable": false,
-            "primary_key": true,
-            "default": "gen_random_uuid()"
-          },
-          {
-            "name": "name",
-            "type": "text",
-            "nullable": false
-          },
-          {
-            "name": "email",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "phone",
-            "type": "text",
-            "nullable": true,
-            "description": "Simpan dalam format nomor telepon yang dinormalisasi."
-          },
-          {
-            "name": "password_hash",
-            "type": "text",
-            "nullable": false,
-            "description": "Hash password yang dibuat dengan algoritma password hashing yang sesuai; tidak pernah menyimpan plaintext."
-          },
-          {
-            "name": "created_at",
-            "type": "timestamptz",
-            "nullable": false,
-            "default": "now()"
-          },
-          {
-            "name": "updated_at",
-            "type": "timestamptz",
-            "nullable": false,
-            "default": "now()"
-          }
+      "sample_record": {
+        "id": "TSHIRT-001",
+        "item_group_id": "TSHIRT-BASIC",
+        "title": "Premium Basic T-Shirt",
+        "description": "Kaos premium berbahan cotton combed 24s",
+        "availability": "in stock",
+        "condition": "new",
+        "price": 200000,
+        "sale_price": 175000,
+        "sale_price_effective_date": "2026-12-01T00:00:00+08:00/2026-12-31T23:59:59+08:00",
+        "link": "https://example.com/products/tshirt-001",
+        "image_link": "https://example.com/images/tshirt-black.jpg",
+        "additional_image_link": [
+          "https://example.com/images/tshirt-front.jpg",
+          "https://example.com/images/tshirt-back.jpg"
         ],
-        "constraints": [
-          {
-            "name": "trx_customers_name_nonempty",
-            "type": "check",
-            "expression": "length(trim(name)) > 0"
-          },
-          {
-            "name": "trx_customers_password_hash_nonempty",
-            "type": "check",
-            "expression": "length(trim(password_hash)) > 0"
-          },
-          {
-            "name": "trx_customers_email_nonempty",
-            "type": "check",
-            "expression": "email IS NULL OR length(trim(email)) > 0"
-          },
-          {
-            "name": "trx_customers_phone_nonempty",
-            "type": "check",
-            "expression": "phone IS NULL OR length(trim(phone)) > 0"
-          },
-          {
-            "name": "trx_customers_contact_required",
-            "type": "check",
-            "expression": "email IS NOT NULL OR phone IS NOT NULL"
-          }
-        ],
-        "indexes": [
-          {
-            "name": "trx_customers_email_lower_uidx",
-            "columns": [
-              "lower(email)"
-            ],
-            "method": "btree",
-            "unique": true,
-            "where": "email IS NOT NULL"
-          },
-          {
-            "name": "trx_customers_phone_idx",
-            "columns": [
-              "phone"
-            ],
-            "method": "btree"
-          }
-        ],
-        "relationships": [
-          {
-            "type": "one_to_many",
-            "referenced_by": "trx_orders",
-            "foreign_key": "customer_id",
-            "nullable": true
-          }
-        ],
-        "rls": {
-          "enabled": true,
-          "policies": [
-            {
-              "name": "trx_customers_backend_only",
-              "command": "ALL",
-              "roles": [
-                "service_role"
-              ],
-              "using": "true",
-              "with_check": "true"
-            }
-          ],
-          "access_note": "Do not grant direct anon or authenticated access. Customer access must be mediated by a trusted backend until a verified customer-identity mechanism is defined."
-        }
-      },
-      {
-        "name": "trx_orders",
-        "description": "Header pesanan, snapshot kontak, alamat, pembayaran, dan total",
-        "primary_key": {
-          "column": "id",
-          "type": "uuid",
-          "default": "gen_random_uuid()"
-        },
-        "columns": [
-          {
-            "name": "id",
-            "type": "uuid",
-            "nullable": false,
-            "primary_key": true,
-            "default": "gen_random_uuid()"
-          },
-          {
-            "name": "order_number",
-            "type": "text",
-            "nullable": false
-          },
-          {
-            "name": "customer_id",
-            "type": "uuid",
-            "nullable": true
-          },
-          {
-            "name": "status",
-            "type": "text",
-            "nullable": false,
-            "default": "'pending'"
-          },
-          {
-            "name": "payment_status",
-            "type": "text",
-            "nullable": false,
-            "default": "'unpaid'"
-          },
-          {
-            "name": "payment_method",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "shipping_method",
-            "type": "text",
-            "nullable": false
-          },
-          {
-            "name": "subtotal",
-            "type": "numeric(12,2)",
-            "nullable": false
-          },
-          {
-            "name": "shipping_cost",
-            "type": "numeric(12,2)",
-            "nullable": false,
-            "default": "0"
-          },
-          {
-            "name": "discount_amount",
-            "type": "numeric(12,2)",
-            "nullable": false,
-            "default": "0"
-          },
-          {
-            "name": "total_amount",
-            "type": "numeric(12,2)",
-            "nullable": false
-          },
-          {
-            "name": "customer_name",
-            "type": "text",
-            "nullable": false
-          },
-          {
-            "name": "customer_phone",
-            "type": "text",
-            "nullable": false
-          },
-          {
-            "name": "shipping_name",
-            "type": "text",
-            "nullable": false
-          },
-          {
-            "name": "shipping_phone",
-            "type": "text",
-            "nullable": false
-          },
-          {
-            "name": "shipping_address",
-            "type": "text",
-            "nullable": false
-          },
-          {
-            "name": "notes",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "idempotency_key",
-            "type": "text",
-            "nullable": true,
-            "description": "Key unik yang dikirim backend untuk mencegah pembuatan pesanan ganda akibat retry."
-          },
-          {
-            "name": "created_at",
-            "type": "timestamptz",
-            "nullable": false,
-            "default": "now()"
-          },
-          {
-            "name": "updated_at",
-            "type": "timestamptz",
-            "nullable": false,
-            "default": "now()"
-          }
-        ],
-        "constraints": [
-          {
-            "name": "trx_orders_order_number_key",
-            "type": "unique",
-            "columns": [
-              "order_number"
-            ]
-          },
-          {
-            "name": "trx_orders_idempotency_key_key",
-            "type": "unique",
-            "columns": [
-              "idempotency_key"
-            ],
-            "nulls_distinct": true
-          },
-          {
-            "name": "trx_orders_status_check",
-            "type": "check",
-            "expression": "status IN ('pending','confirmed','processing','shipped','delivered','cancelled','completed')"
-          },
-          {
-            "name": "trx_orders_payment_status_check",
-            "type": "check",
-            "expression": "payment_status IN ('unpaid','pending','paid','failed','partially_refunded','refunded')"
-          },
-          {
-            "name": "trx_orders_subtotal_nonnegative",
-            "type": "check",
-            "expression": "subtotal >= 0"
-          },
-          {
-            "name": "trx_orders_shipping_cost_nonnegative",
-            "type": "check",
-            "expression": "shipping_cost >= 0"
-          },
-          {
-            "name": "trx_orders_discount_nonnegative",
-            "type": "check",
-            "expression": "discount_amount >= 0 AND discount_amount <= subtotal"
-          },
-          {
-            "name": "trx_orders_total_nonnegative",
-            "type": "check",
-            "expression": "total_amount >= 0"
-          },
-          {
-            "name": "trx_orders_total_consistent",
-            "type": "check",
-            "expression": "total_amount = subtotal + shipping_cost - discount_amount"
-          },
-          {
-            "name": "trx_orders_customer_name_nonempty",
-            "type": "check",
-            "expression": "length(trim(customer_name)) > 0"
-          },
-          {
-            "name": "trx_orders_customer_phone_nonempty",
-            "type": "check",
-            "expression": "length(trim(customer_phone)) > 0"
-          },
-          {
-            "name": "trx_orders_shipping_name_nonempty",
-            "type": "check",
-            "expression": "length(trim(shipping_name)) > 0"
-          },
-          {
-            "name": "trx_orders_shipping_phone_nonempty",
-            "type": "check",
-            "expression": "length(trim(shipping_phone)) > 0"
-          },
-          {
-            "name": "trx_orders_shipping_address_nonempty",
-            "type": "check",
-            "expression": "length(trim(shipping_address)) > 0"
-          },
-          {
-            "name": "trx_orders_shipping_method_nonempty",
-            "type": "check",
-            "expression": "length(trim(shipping_method)) > 0"
-          }
-        ],
-        "foreign_keys": [
-          {
-            "name": "trx_orders_customer_id_fkey",
-            "column": "customer_id",
-            "references": {
-              "table": "trx_customers",
-              "column": "id"
-            },
-            "on_delete": "SET NULL",
-            "on_update": "CASCADE"
-          }
-        ],
-        "indexes": [
-          {
-            "name": "trx_orders_customer_id_idx",
-            "columns": [
-              "customer_id"
-            ],
-            "method": "btree"
-          },
-          {
-            "name": "trx_orders_status_created_at_idx",
-            "columns": [
-              "status",
-              "created_at"
-            ],
-            "method": "btree"
-          },
-          {
-            "name": "trx_orders_payment_status_idx",
-            "columns": [
-              "payment_status"
-            ],
-            "method": "btree"
-          },
-          {
-            "name": "trx_orders_created_at_idx",
-            "columns": [
-              "created_at"
-            ],
-            "method": "btree"
-          }
-        ],
-        "relationships": [
-          {
-            "type": "many_to_one",
-            "references": "trx_customers",
-            "foreign_key": "customer_id",
-            "referenced_column": "id",
-            "nullable": true,
-            "on_delete": "SET NULL"
-          },
-          {
-            "type": "one_to_many",
-            "referenced_by": "trx_order_items",
-            "foreign_key": "order_id"
-          }
-        ],
-        "rls": {
-          "enabled": true,
-          "policies": [
-            {
-              "name": "trx_orders_backend_only",
-              "command": "ALL",
-              "roles": [
-                "service_role"
-              ],
-              "using": "true",
-              "with_check": "true"
-            }
-          ],
-          "access_note": "No direct anon or authenticated access until a trusted customer-identity and ownership policy is implemented."
-        }
-      },
-      {
-        "name": "trx_order_items",
-        "description": "Detail produk pesanan dengan snapshot informasi pada saat pembelian",
-        "primary_key": {
-          "column": "id",
-          "type": "uuid",
-          "default": "gen_random_uuid()"
-        },
-        "columns": [
-          {
-            "name": "id",
-            "type": "uuid",
-            "nullable": false,
-            "primary_key": true,
-            "default": "gen_random_uuid()"
-          },
-          {
-            "name": "order_id",
-            "type": "uuid",
-            "nullable": false
-          },
-          {
-            "name": "product_id",
-            "type": "uuid",
-            "nullable": true
-          },
-          {
-            "name": "product_name",
-            "type": "text",
-            "nullable": false
-          },
-          {
-            "name": "product_color",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "product_size",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "product_image",
-            "type": "text",
-            "nullable": true
-          },
-          {
-            "name": "quantity",
-            "type": "integer",
-            "nullable": false
-          },
-          {
-            "name": "unit_price",
-            "type": "numeric(12,2)",
-            "nullable": false
-          },
-          {
-            "name": "line_total",
-            "type": "numeric(12,2)",
-            "nullable": false
-          },
-          {
-            "name": "created_at",
-            "type": "timestamptz",
-            "nullable": false,
-            "default": "now()"
-          },
-          {
-            "name": "updated_at",
-            "type": "timestamptz",
-            "nullable": false,
-            "default": "now()"
-          }
-        ],
-        "constraints": [
-          {
-            "name": "trx_order_items_quantity_positive",
-            "type": "check",
-            "expression": "quantity > 0"
-          },
-          {
-            "name": "trx_order_items_unit_price_nonnegative",
-            "type": "check",
-            "expression": "unit_price >= 0"
-          },
-          {
-            "name": "trx_order_items_line_total_nonnegative",
-            "type": "check",
-            "expression": "line_total >= 0"
-          },
-          {
-            "name": "trx_order_items_line_total_consistent",
-            "type": "check",
-            "expression": "line_total = quantity * unit_price"
-          },
-          {
-            "name": "trx_order_items_product_name_nonempty",
-            "type": "check",
-            "expression": "length(trim(product_name)) > 0"
-          }
-        ],
-        "foreign_keys": [
-          {
-            "name": "trx_order_items_order_id_fkey",
-            "column": "order_id",
-            "references": {
-              "table": "trx_orders",
-              "column": "id"
-            },
-            "on_delete": "RESTRICT",
-            "on_update": "CASCADE"
-          },
-          {
-            "name": "trx_order_items_product_id_fkey",
-            "column": "product_id",
-            "references": {
-              "table": "trx_products",
-              "column": "id"
-            },
-            "on_delete": "SET NULL",
-            "on_update": "CASCADE"
-          }
-        ],
-        "indexes": [
-          {
-            "name": "trx_order_items_order_id_idx",
-            "columns": [
-              "order_id"
-            ],
-            "method": "btree"
-          },
-          {
-            "name": "trx_order_items_product_id_idx",
-            "columns": [
-              "product_id"
-            ],
-            "method": "btree"
-          }
-        ],
-        "relationships": [
-          {
-            "type": "many_to_one",
-            "references": "trx_orders",
-            "foreign_key": "order_id",
-            "referenced_column": "id",
-            "nullable": false,
-            "on_delete": "RESTRICT"
-          },
-          {
-            "type": "many_to_one",
-            "references": "trx_products",
-            "foreign_key": "product_id",
-            "referenced_column": "id",
-            "nullable": true,
-            "on_delete": "SET NULL"
-          }
-        ],
-        "rls": {
-          "enabled": true,
-          "policies": [
-            {
-              "name": "trx_order_items_backend_only",
-              "command": "ALL",
-              "roles": [
-                "service_role"
-              ],
-              "using": "true",
-              "with_check": "true"
-            }
-          ],
-          "access_note": "Access is mediated through trusted backend order operations."
-        }
+        "brand": "Example Brand",
+        "color": "Black",
+        "size": "L",
+        "product_type": "Apparel > T-Shirts",
+        "google_product_category": "Apparel & Accessories > Clothing",
+        "fb_product_category": "Clothing",
+        "gtin": "8991234567890",
+        "mpn": "TSHIRT-001",
+        "custom_label_0": "Best Seller",
+        "custom_label_1": "Basic Collection",
+        "custom_label_2": "Summer",
+        "custom_label_3": "Regular",
+        "custom_label_4": "2026",
+        "quantity_to_sell_on_facebook": 100,
+        "created_at": "2026-12-01T09:00:00+08:00",
+        "updated_at": "2026-12-15T10:00:00+08:00",
+        "last_synced_at": "2026-12-15T10:00:00+08:00"
       }
-    ],
-    "relationship_structure": [
-      {
-        "parent": "trx_customers",
-        "child": "trx_orders",
-        "cardinality": "one_to_many",
-        "foreign_key": "customer_id",
-        "nullable": true
-      },
-      {
-        "parent": "trx_orders",
-        "child": "trx_order_items",
-        "cardinality": "one_to_many",
-        "foreign_key": "order_id",
-        "nullable": false
-      },
-      {
-        "parent": "trx_products",
-        "child": "trx_order_items",
-        "cardinality": "one_to_many",
-        "foreign_key": "product_id",
-        "nullable": true
-      }
-    ],
-    "database_rules": {
-      "all_tables_must_use_prefix": "trx_",
-      "all_primary_keys_must_be_uuid": true,
-      "all_foreign_keys_must_reference_primary_keys": true,
-      "all_timestamps_use_timestamptz_utc": true,
-      "updated_at_must_change_on_update": true,
-      "order_number_must_be_unique": true,
-      "idempotency_key_must_prevent_duplicate_order_creation": true,
-      "quantity_must_be_positive": true,
-      "prices_must_not_be_negative": true,
-      "order_totals_must_be_calculated_and_validated_by_backend": true,
-      "order_item_totals_must_equal_quantity_times_unit_price": true,
-      "product_information_must_be_snapshotted_at_purchase": true,
-      "guest_checkout_supported": true,
-      "customer_password_storage": "secure_password_hash_only",
-      "customer_contact_requirement": "At least one of email or phone must be present.",
-      "currency_storage": "ISO 4217 three-letter code; amount columns do not store currency symbols.",
-      "row_level_security": "enabled_on_all_tables",
-      "service_role": "backend_only_never_expose_service_role_key_to_client",
-      "transactions": "Create order header and all order items in one database transaction.",
-      "delete_policy": "Do not physically delete historical orders; product references may be nulled while item snapshots remain.",
-      "migrations": "Apply schema changes through reviewed SQL migrations; this JSON is the schema specification, not an executed migration."
+    }
+  },
+  "relationships": [
+    {
+      "from": "trx_orders.customer_id",
+      "to": "trx_customers.id",
+      "type": "many-to-one"
     },
-    "implementation_notes": [
-      "Create an updated_at trigger for each table; DEFAULT now() alone does not update the value on UPDATE.",
-      "Unique email uses a partial unique expression index on lower(email) where email is not null.",
-      "Foreign-key columns should have supporting indexes where query patterns require them; indexes are explicitly listed above.",
-      "RLS policies for customer-owned records must not be enabled until a trusted identity mapping exists. The backend uses service_role and must enforce ownership and authorization.",
-      "The service_role bypasses RLS; never expose its key to browser or mobile clients.",
-      "A CHECK constraint does not replace NOT NULL. Required columns are explicitly marked nullable=false.",
-      "The application must validate order status transitions and payment status transitions in backend logic."
-    ]
-  }
+    {
+      "from": "trx_order_items.order_id",
+      "to": "trx_orders.id",
+      "type": "many-to-one"
+    },
+    {
+      "from": "trx_order_items.product_id",
+      "to": "trx_products.id",
+      "type": "many-to-one"
+    }
+  ]
 }
