@@ -221,6 +221,29 @@ function normalizeShippingForm(value) {
     phone: source.phone === '+60 12-889 4412' ? '' : String(source.phone || '')
   };
 }
+
+function normalizeStoredOrders(value) {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((order) => order && order.id && Array.isArray(order.items))
+    .map((order) => {
+      const isLegacyDemo = !order.paymentStatus || order.status === 'Processing';
+      const timeline = Array.isArray(order.timeline)
+        ? order.timeline.map((step) =>
+            String(step?.title || '').toLowerCase().includes('payment verified')
+              ? { ...step, title: 'Payment not processed or verified', time: 'Pending demo', done: false }
+              : step
+          )
+        : [];
+      return {
+        ...order,
+        status: order.status === 'Processing' ? 'Demo • Pending' : order.status,
+        paymentStatus: order.paymentStatus || 'pending_demo',
+        paymentMethod: isLegacyDemo ? 'Demo payment selection — not processed' : order.paymentMethod,
+        timeline
+      };
+    });
+}
 function calculateOrderTotals(subtotal) {
   const safeSubtotal = Math.max(0, Math.round(Number(subtotal) || 0));
   const shipping = safeSubtotal === 0 || safeSubtotal >= PRICING_CONFIG.freeShippingThreshold ? 0 : PRICING_CONFIG.shippingFlatRate;
@@ -404,8 +427,10 @@ export default function App() {
   const [cart, setCart] = useState(() => safeReadStorage(STORAGE_KEYS.CART, [], (value) =>
     Array.isArray(value) && value.every((item) => item && typeof item.key === 'string' && item.itemGroupId && item.variantId && Number(item.quantity) > 0 && Number.isFinite(Number(item.unitPrice)))
   ));
-  const [orders, setOrders] = useState(() => safeReadStorage(STORAGE_KEYS.ORDERS, [], (value) =>
-    Array.isArray(value) && value.every((order) => order && order.id && Array.isArray(order.items))
+  const [orders, setOrders] = useState(() => normalizeStoredOrders(
+    safeReadStorage(STORAGE_KEYS.ORDERS, [], (value) =>
+      Array.isArray(value) && value.every((order) => order && order.id && Array.isArray(order.items))
+    )
   ));
   const [wishlist, setWishlist] = useState(() => safeReadStorage(STORAGE_KEYS.WISHLIST, [], (value) =>
     Array.isArray(value) && value.every((id) => typeof id === 'string')
