@@ -60,7 +60,7 @@
           "name",
           "email",
           "phone",
-          "password",
+          "password_hash",
           "created_at",
           "updated_at"
         ],
@@ -70,6 +70,25 @@
             "referenced_by": "trx_orders",
             "foreign_key": "customer_id",
             "nullable": true
+          }
+        ],
+        "constraints": [
+          {
+            "type": "unique",
+            "column": "email",
+            "applies_when": "email IS NOT NULL"
+          },
+          {
+            "type": "check",
+            "expression": "email IS NULL OR length(trim(email)) > 0"
+          },
+          {
+            "type": "check",
+            "expression": "length(trim(name)) > 0"
+          },
+          {
+            "type": "check",
+            "expression": "length(trim(password_hash)) > 0"
           }
         ]
       },
@@ -82,12 +101,17 @@
           "order_number",
           "customer_id",
           "status",
+          "payment_status",
+          "payment_method",
+          "shipping_method",
           "subtotal",
           "shipping_cost",
           "discount_amount",
           "total_amount",
           "customer_name",
           "customer_phone",
+          "shipping_name",
+          "shipping_phone",
           "shipping_address",
           "notes",
           "created_at",
@@ -97,6 +121,46 @@
           {
             "type": "unique",
             "column": "order_number"
+          },
+          {
+            "type": "check",
+            "expression": "subtotal >= 0"
+          },
+          {
+            "type": "check",
+            "expression": "shipping_cost >= 0"
+          },
+          {
+            "type": "check",
+            "expression": "discount_amount >= 0"
+          },
+          {
+            "type": "check",
+            "expression": "total_amount >= 0"
+          },
+          {
+            "type": "check",
+            "expression": "discount_amount <= subtotal"
+          },
+          {
+            "type": "check",
+            "expression": "length(trim(customer_name)) > 0"
+          },
+          {
+            "type": "check",
+            "expression": "length(trim(customer_phone)) > 0"
+          },
+          {
+            "type": "check",
+            "expression": "length(trim(shipping_name)) > 0"
+          },
+          {
+            "type": "check",
+            "expression": "length(trim(shipping_phone)) > 0"
+          },
+          {
+            "type": "check",
+            "expression": "length(trim(shipping_address)) > 0"
           }
         ],
         "relationships": [
@@ -105,6 +169,7 @@
             "references": "trx_customers",
             "foreign_key": "customer_id",
             "referenced_column": "id",
+            "nullable": true,
             "on_delete": "SET NULL"
           },
           {
@@ -191,7 +256,7 @@
       "order_totals_must_be_calculated_by_backend": true,
       "product_information_must_be_snapshotted_at_purchase": true,
       "guest_checkout_supported": true,
-      "password_storage": "secure_password_hash_only",
+      "password_storage": "password_hash_only",
       "row_level_security": "required"
     }
   }
