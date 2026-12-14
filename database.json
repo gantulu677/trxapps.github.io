@@ -1,0 +1,198 @@
+{
+  "database": {
+    "name": "trx",
+    "description": "TRX Online Store Database",
+    "naming_convention": {
+      "table_prefix": "trx_",
+      "primary_key": "id",
+      "timestamps": [
+        "created_at",
+        "updated_at"
+      ]
+    },
+    "tables": [
+      {
+        "name": "trx_products",
+        "description": "Data produk",
+        "primary_key": "id",
+        "columns": [
+          "id",
+          "item_group_id",
+          "product_type",
+          "title",
+          "color",
+          "image_link",
+          "size",
+          "price",
+          "description",
+          "brand",
+          "currency",
+          "sale_price",
+          "sale_price_effective_date",
+          "availability",
+          "condition",
+          "link",
+          "additional_image_links",
+          "mpn",
+          "gtin",
+          "google_product_category",
+          "custom_label_0",
+          "custom_number_0",
+          "custom_data",
+          "created_at",
+          "updated_at",
+          "last_synced_at"
+        ],
+        "relationships": [
+          {
+            "type": "one_to_many",
+            "referenced_by": "trx_order_items",
+            "foreign_key": "product_id"
+          }
+        ]
+      },
+      {
+        "name": "trx_customers",
+        "description": "Data pelanggan",
+        "primary_key": "id",
+        "columns": [
+          "id",
+          "name",
+          "email",
+          "phone",
+          "password",
+          "created_at",
+          "updated_at"
+        ],
+        "relationships": [
+          {
+            "type": "one_to_many",
+            "referenced_by": "trx_orders",
+            "foreign_key": "customer_id",
+            "nullable": true
+          }
+        ]
+      },
+      {
+        "name": "trx_orders",
+        "description": "Data pesanan",
+        "primary_key": "id",
+        "columns": [
+          "id",
+          "order_number",
+          "customer_id",
+          "status",
+          "subtotal",
+          "shipping_cost",
+          "discount_amount",
+          "total_amount",
+          "customer_name",
+          "customer_phone",
+          "shipping_address",
+          "notes",
+          "created_at",
+          "updated_at"
+        ],
+        "constraints": [
+          {
+            "type": "unique",
+            "column": "order_number"
+          }
+        ],
+        "relationships": [
+          {
+            "type": "many_to_one",
+            "references": "trx_customers",
+            "foreign_key": "customer_id",
+            "referenced_column": "id",
+            "on_delete": "SET NULL"
+          },
+          {
+            "type": "one_to_many",
+            "referenced_by": "trx_order_items",
+            "foreign_key": "order_id"
+          }
+        ]
+      },
+      {
+        "name": "trx_order_items",
+        "description": "Detail produk dalam pesanan",
+        "primary_key": "id",
+        "columns": [
+          "id",
+          "order_id",
+          "product_id",
+          "product_name",
+          "product_color",
+          "product_size",
+          "product_image",
+          "quantity",
+          "unit_price",
+          "line_total",
+          "created_at",
+          "updated_at"
+        ],
+        "constraints": [
+          {
+            "type": "check",
+            "expression": "quantity > 0"
+          },
+          {
+            "type": "check",
+            "expression": "unit_price >= 0"
+          },
+          {
+            "type": "check",
+            "expression": "line_total >= 0"
+          }
+        ],
+        "relationships": [
+          {
+            "type": "many_to_one",
+            "references": "trx_orders",
+            "foreign_key": "order_id",
+            "referenced_column": "id",
+            "on_delete": "RESTRICT"
+          },
+          {
+            "type": "many_to_one",
+            "references": "trx_products",
+            "foreign_key": "product_id",
+            "referenced_column": "id",
+            "nullable": true,
+            "on_delete": "SET NULL"
+          }
+        ]
+      }
+    ],
+    "relationship_structure": [
+      {
+        "parent": "trx_customers",
+        "child": "trx_orders",
+        "cardinality": "one_to_many"
+      },
+      {
+        "parent": "trx_orders",
+        "child": "trx_order_items",
+        "cardinality": "one_to_many"
+      },
+      {
+        "parent": "trx_products",
+        "child": "trx_order_items",
+        "cardinality": "one_to_many"
+      }
+    ],
+    "database_rules": {
+      "all_tables_must_use_prefix": "trx_",
+      "all_foreign_keys_must_reference_primary_keys": true,
+      "order_number_must_be_unique": true,
+      "quantity_must_be_positive": true,
+      "prices_must_not_be_negative": true,
+      "order_totals_must_be_calculated_by_backend": true,
+      "product_information_must_be_snapshotted_at_purchase": true,
+      "guest_checkout_supported": true,
+      "password_storage": "secure_password_hash_only",
+      "row_level_security": "required"
+    }
+  }
+}
