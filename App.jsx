@@ -807,7 +807,7 @@ export default function App() {
               className="flex gap-3 overflow-x-auto pb-1 ios-scroll-area"
             >
               {flashSaleProducts.map((prod) => {
-                const v = prod.Variants[0];
+                const v = prod.Variants.find((variant) => isSalePriceActive(variant.sale_price, variant.price, variant.sale_price_effective_date)) || prod.Variants[0];
                 const hasDiscount =
                   v?.sale_price !== null &&
                   v?.sale_price !== undefined &&
@@ -861,14 +861,14 @@ export default function App() {
           </div>
         )}
 
-        {/* Popular Products 2-Column Grid (Up to 8 Random Live API Products) */}
+        {/* Popular Products: stable API order (up to 8 items) */}
         <div>
           <div className="flex items-center justify-between mb-2">
             <h3 className="text-[16px] font-bold text-[#1C1C1E] tracking-tight">
               Popular Products
             </h3>
             <span className="text-[12px] text-[#8E8E93]">
-              {popularProducts.length} Random Items
+              {popularProducts.length} Featured Items
               {lastSyncedTime ? ` • ${lastSyncedTime}` : ''}
             </span>
           </div>
@@ -1136,20 +1136,20 @@ export default function App() {
       <div className="px-4 pt-3 pb-6 space-y-6">
         {/* Member Profile Card */}
         <div className="bg-white rounded-[24px] p-4 shadow-[0_2px_10px_rgba(0,0,0,0.03)] border border-black/[0.04] flex items-center gap-3.5">
-          <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-[#007AFF] to-[#5AC8FA] flex items-center justify-center text-white text-[22px] font-bold shrink-0">
-            AR
+          <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-[#007AFF] to-[#5AC8FA] flex items-center justify-center text-white text-[22px] font-bold shrink-0" aria-label="Guest profile">
+            {(shippingForm.fullName.trim() || 'Guest').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('')}
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-1.5">
               <h2 className="text-[18px] font-bold text-[#1C1C1E] truncate">
-                {shippingForm.fullName}
+                {shippingForm.fullName || 'Guest'}
               </h2>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#007AFF]/10 text-[#007AFF]">
-                MEMBER
+                GUEST
               </span>
             </div>
             <p className="text-[13px] text-[#8E8E93] truncate">
-              alex.rivera@icloud.com
+              Guest checkout • No account connected
             </p>
             <p className="text-[12px] text-[#34C759] font-medium mt-0.5">
               {wishlist.length} Saved Items • {orders.length} Orders
@@ -1287,7 +1287,7 @@ export default function App() {
   // ==========================================================================
 
   const renderProductDetailPage = () => {
-    if (!selectedProduct) return null;
+    if (!selectedProduct) return <div className="px-6 pt-16 pb-10 text-center space-y-3"><AlertCircle className="w-8 h-8 text-[#8E8E93] mx-auto" /><h2 className="text-[18px] font-bold text-[#1C1C1E]">Product not found</h2><p className="text-[13px] text-[#8E8E93]">This product is no longer available in the current catalog.</p><button onClick={() => switchMainTab('shop')} className="px-5 py-2.5 rounded-full bg-[#007AFF] text-white text-[14px] font-semibold">Back to Shop</button></div>;
 
     const info = selectedProduct.Product_Information;
     const status = selectedProduct.Product_Status;
@@ -1301,7 +1301,7 @@ export default function App() {
       ...(currentVariant.additional_image_link || [])
     ];
     const activeImage = galleryImages[selectedImageIdx] || galleryImages[0];
-    const isAvailable = status.availability?.toLowerCase() === 'in stock';
+    const isAvailable = isVariantInStock(currentVariant);
 
     const activeCustomLabels = Object.values(labels).filter(Boolean);
 
@@ -1330,7 +1330,7 @@ export default function App() {
                   isAvailable ? 'bg-[#34C759]' : 'bg-white'
                 }`}
               />
-              {status.availability} ({status.quantity_to_sell_on_facebook})
+              {currentVariant.availability} ({currentVariant.stock})
             </span>
             <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/85 backdrop-blur-md text-[#1C1C1E] uppercase">
               {status.condition}
@@ -1451,8 +1451,8 @@ export default function App() {
                         </p>
                       </div>
                       <p className="text-[11px] text-[#8E8E93] truncate mt-0.5">
-                        {v.size} •{' '}
-                        {formatCompactMYR(v.sale_price ?? v.price)}
+                        {v.size} • {v.availability === 'in stock' ? `${v.stock} in stock` : 'Out of stock'} •{' '}
+                        {formatCompactMYR(getVariantPrice(v))}
                       </p>
                     </div>
                   </button>
@@ -1786,7 +1786,7 @@ export default function App() {
   };
 
   const renderOrderDetailPage = () => {
-    if (!selectedOrder) return null;
+    if (!selectedOrder) return <div className="px-6 pt-16 pb-10 text-center space-y-3"><AlertCircle className="w-8 h-8 text-[#8E8E93] mx-auto" /><h2 className="text-[18px] font-bold text-[#1C1C1E]">Order not found</h2><p className="text-[13px] text-[#8E8E93]">The selected order could not be found in local order history.</p><button onClick={() => switchMainTab('profile')} className="px-5 py-2.5 rounded-full bg-[#007AFF] text-white text-[14px] font-semibold">Back to Profile</button></div>;
 
     return (
       <div className="px-4 pt-3 pb-8 space-y-5">
@@ -2228,17 +2228,13 @@ export default function App() {
                     <div className="p-3.5 flex justify-between">
                       <span className="text-[#8E8E93]">Availability</span>
                       <span className="font-semibold text-[#34C759]">
-                        {selectedProduct.Product_Status.availability}
+                        {selectedProduct.Variants.some(isVariantInStock) ? 'in stock' : 'out of stock'}
                       </span>
                     </div>
                     <div className="p-3.5 flex justify-between">
                       <span className="text-[#8E8E93]">Stock Qty</span>
                       <span className="font-semibold text-[#1C1C1E]">
-                        {
-                          selectedProduct.Product_Status
-                            .quantity_to_sell_on_facebook
-                        }{' '}
-                        units
+                        {selectedProduct.Product_Status.quantity_to_sell_on_facebook} units total across variants
                       </span>
                     </div>
                   </div>
