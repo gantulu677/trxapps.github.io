@@ -349,6 +349,39 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeModal, activeDialog, activeBottomSheet, isDrawerOpen]);
 
+  useEffect(() => {
+    if (!activeModal && !activeDialog && !activeBottomSheet) return;
+    const dialog = document.querySelector('[role="dialog"][aria-modal="true"]');
+    if (!dialog) return;
+    const previouslyFocused = document.activeElement;
+    const getFocusable = () => Array.from(dialog.querySelectorAll(
+      'button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    ));
+    dialog.focus();
+    const trapFocus = (event) => {
+      if (event.key !== 'Tab') return;
+      const focusable = getFocusable();
+      if (!focusable.length) {
+        event.preventDefault();
+        dialog.focus();
+        return;
+      }
+      const first = focusable[0], last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', trapFocus);
+    return () => {
+      document.removeEventListener('keydown', trapFocus);
+      if (previouslyFocused && typeof previouslyFocused.focus === 'function') previouslyFocused.focus();
+    };
+  }, [activeModal, activeDialog, activeBottomSheet]);
+
   // --------------------------------------------------------------------------
   // 4. PERSISTENT CART, ORDERS, WISHLIST & SHIPPING STATE
   // --------------------------------------------------------------------------
@@ -2121,6 +2154,7 @@ export default function App() {
             className="absolute inset-0 z-[60] bg-black/35 backdrop-blur-[2px] flex items-end"
           >
             <div
+              role="dialog" aria-modal="true" aria-label="Options panel" tabIndex={-1}
               onClick={(e) => e.stopPropagation()}
               className="w-full bg-[#F2F2F7] rounded-t-[28px] p-5 pb-8 shadow-2xl space-y-4 max-h-[80%] overflow-y-auto ios-scroll-area"
             >
