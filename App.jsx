@@ -44,8 +44,11 @@ const STORAGE_KEYS = {
   CART: 'istore_prod_cart_v1',
   ORDERS: 'istore_prod_orders_v1',
   WISHLIST: 'istore_prod_wishlist_v1',
-  SHIPPING: 'istore_prod_shipping_v1'
+  SHIPPING: 'istore_prod_shipping_v1',
+  VERSION: 'istore_prod_schema_version'
 };
+const STORAGE_SCHEMA_VERSION = 2;
+const PRICING_CONFIG = { taxRate: 0.11, shippingFlatRate: 15, freeShippingThreshold: 500 };
 
 /**
  * Fallback placeholder handler saat URL gambar gagal dimuat
@@ -65,81 +68,76 @@ function handleImageFallback(e, label = 'Product') {
  * - Product_Labels
  * - Variants[]
  */
+function toNonNegativeNumber(value) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : 0;
+}
+function isSalePriceActive(salePrice, regularPrice, effectiveDate) {
+  const sale = Number(salePrice), regular = Number(regularPrice);
+  if (!Number.isFinite(sale) || !Number.isFinite(regular) || sale <= 0 || sale >= regular) return false;
+  if (!effectiveDate) return true;
+  const range = String(effectiveDate).split('/');
+  if (range.length > 2) return false;
+  const start = range[0] ? Date.parse(range[0]) : null;
+  const end = range[1] ? Date.parse(range[1]) : null;
+  if ((range[0] && !Number.isFinite(start)) || (range[1] && !Number.isFinite(end))) return false;
+  const now = Date.now();
+  return (start === null || now >= start) && (end === null || now <= end);
+}
+function getVariantPrice(variant) {
+  return variant && isSalePriceActive(variant.sale_price, variant.price, variant.sale_price_effective_date)
+    ? Number(variant.sale_price) : Number(variant?.price) || 0;
+}
+function isVariantInStock(variant) {
+  return Boolean(variant && String(variant.availability || '').toLowerCase() === 'in stock' && toNonNegativeNumber(variant.stock) > 0);
+}
 function mapRawProductsToSchema(rawItems) {
   if (!Array.isArray(rawItems)) return [];
-
   const groupedMap = new Map();
-
+  const setIfPresent = (target, key, value) => {
+    if (value !== null && value !== undefined && String(value).trim() !== '') target[key] = value;
+  };
   rawItems.forEach((raw) => {
     if (!raw || typeof raw !== 'object') return;
-    const groupKey = String(raw.item_group_id || raw.id || '');
+    const groupKey = String(raw.item_group_id || raw.id || '').trim();
     if (!groupKey) return;
-
-    const numericPrice = Number(raw.price) || 0;
-    const hasSalePrice =
-      raw.sale_price !== null &&
-      raw.sale_price !== undefined &&
-      raw.sale_price !== '' &&
-      Number(raw.sale_price) > 0;
-
-    const variantEntry = {
-      id: String(raw.id || ''),
-      color: raw.color || 'Default',
-      size: raw.size || 'Standard',
-      price: numericPrice,
-      sale_price: hasSalePrice ? Number(raw.sale_price) : null,
-      sale_price_effective_date: raw.sale_price_effective_date || null,
-      image_link:
-        raw.image_link ||
-        `https://placehold.co/800x800/F2F2F7/1C1C1E?text=${encodeURIComponent(
-          raw.title || 'Product'
-        )}`,
-      additional_image_link: Array.isArray(raw.additional_image_link)
-        ? raw.additional_image_link.filter(Boolean)
-        : []
+    const price = toNonNegativeNumber(raw.price);
+    const salePrice = toNonNegativeNumber(raw.sale_price);
+    const effectiveDate = raw.sale_price_effective_date || null;
+    const stock = toNonNegativeNumber(raw.quantity_to_sell_on_facebook ?? raw.stock);
+    const availability = stock > 0 && String(raw.availability || '').toLowerCase() !== 'out of stock' ? 'in stock' : 'out of stock';
+    const variantId = String(raw.id || `${groupKey}:${raw.color || 'Default'}:${raw.size || 'Standard'}`);
+    const variant = {
+      id: variantId, color: raw.color || 'Default', size: raw.size || 'Standard',
+      price, sale_price: isSalePriceActive(salePrice, price, effectiveDate) ? salePrice : null,
+      sale_price_effective_date: effectiveDate, availability, stock,
+      image_link: raw.image_link || `https://placehold.co/800x800/F2F2F7/1C1C1E?text=${encodeURIComponent(raw.title || 'Product')}`,
+      additional_image_link: Array.isArray(raw.additional_image_link) ? raw.additional_image_link.filter(Boolean) : []
     };
-
     if (!groupedMap.has(groupKey)) {
       groupedMap.set(groupKey, {
-        Product_Information: {
-          item_group_id: groupKey,
-          title: raw.title || 'Untitled Product',
-          description: raw.description || 'Tidak ada deskripsi produk.',
-          brand: raw.brand || 'General',
-          product_type: raw.product_type || 'General',
-          google_product_category: raw.google_product_category || null,
-          fb_product_category: raw.fb_product_category || null
-        },
-        Product_Status: {
-          availability: raw.availability || 'in stock',
-          condition: raw.condition || 'new',
-          quantity_to_sell_on_facebook:
-            raw.quantity_to_sell_on_facebook ?? 0
-        },
-        Product_Link: {
-          link: raw.link || ''
-        },
-        Product_Labels: {
-          custom_label_0: raw.custom_label_0 || null,
-          custom_label_1: raw.custom_label_1 || null,
-          custom_label_2: raw.custom_label_2 || null,
-          custom_label_3: raw.custom_label_3 || null,
-          custom_label_4: raw.custom_label_4 || null
-        },
-        Variants: [variantEntry]
+        Product_Information: { item_group_id: groupKey, title: 'Untitled Product', description: 'Tidak ada deskripsi produk.', brand: 'General', product_type: 'General', google_product_category: null, fb_product_category: null },
+        Product_Status: { availability: 'out of stock', condition: 'new', quantity_to_sell_on_facebook: 0 },
+        Product_Link: { link: '' },
+        Product_Labels: { custom_label_0: null, custom_label_1: null, custom_label_2: null, custom_label_3: null, custom_label_4: null },
+        Variants: []
       });
-    } else {
-      const existing = groupedMap.get(groupKey);
-      const alreadyExists = existing.Variants.some(
-        (v) => v.id === variantEntry.id
-      );
-      if (!alreadyExists) {
-        existing.Variants.push(variantEntry);
-      }
     }
+    const product = groupedMap.get(groupKey);
+    ['title','description','brand','product_type','google_product_category','fb_product_category'].forEach((key) => setIfPresent(product.Product_Information, key, raw[key]));
+    setIfPresent(product.Product_Link, 'link', raw.link);
+    ['custom_label_0','custom_label_1','custom_label_2','custom_label_3','custom_label_4'].forEach((key) => setIfPresent(product.Product_Labels, key, raw[key]));
+    setIfPresent(product.Product_Status, 'condition', raw.condition);
+    if (!product.Variants.some((item) => item.id === variantId)) product.Variants.push(variant);
   });
-
-  return Array.from(groupedMap.values());
+  return Array.from(groupedMap.values()).map((product) => ({
+    ...product,
+    Product_Status: {
+      ...product.Product_Status,
+      availability: product.Variants.some(isVariantInStock) ? 'in stock' : 'out of stock',
+      quantity_to_sell_on_facebook: product.Variants.reduce((sum, variant) => sum + variant.stock, 0)
+    }
+  }));
 }
 
 /**
@@ -188,13 +186,30 @@ function resolveColorHex(colorName) {
   return '#636366';
 }
 
-function safeReadStorage(key, fallback) {
+function safeReadStorage(key, fallback, validator = () => true) {
   try {
     const raw = window.localStorage.getItem(key);
-    return raw ? JSON.parse(raw) : fallback;
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return validator(parsed) ? parsed : fallback;
   } catch {
     return fallback;
   }
+}
+function normalizeShippingForm(value) {
+  const source = value && typeof value === 'object' ? value : {};
+  return {
+    fullName: source.fullName === 'Alex Rivera' ? '' : String(source.fullName || ''),
+    address: source.address === '200 Jalan Bukit Bintang' ? '' : String(source.address || ''),
+    city: source.city === 'Kuala Lumpur, 55100' ? '' : String(source.city || ''),
+    phone: source.phone === '+60 12-889 4412' ? '' : String(source.phone || '')
+  };
+}
+function calculateOrderTotals(subtotal) {
+  const safeSubtotal = Math.max(0, Math.round(Number(subtotal) || 0));
+  const shipping = safeSubtotal === 0 || safeSubtotal >= PRICING_CONFIG.freeShippingThreshold ? 0 : PRICING_CONFIG.shippingFlatRate;
+  const tax = Math.round(safeSubtotal * PRICING_CONFIG.taxRate);
+  return { subtotal: safeSubtotal, shipping, tax, total: Math.round(safeSubtotal + shipping + tax) };
 }
 
 function safeWriteStorage(key, value) {
@@ -324,24 +339,20 @@ export default function App() {
   // --------------------------------------------------------------------------
   // 4. PERSISTENT CART, ORDERS, WISHLIST & SHIPPING STATE
   // --------------------------------------------------------------------------
-  const [cart, setCart] = useState(() =>
-    safeReadStorage(STORAGE_KEYS.CART, [])
-  );
-  const [orders, setOrders] = useState(() =>
-    safeReadStorage(STORAGE_KEYS.ORDERS, [])
-  );
-  const [wishlist, setWishlist] = useState(() =>
-    safeReadStorage(STORAGE_KEYS.WISHLIST, [])
-  );
-  const [shippingForm, setShippingForm] = useState(() =>
-    safeReadStorage(STORAGE_KEYS.SHIPPING, {
-      fullName: 'Alex Rivera',
-      address: '200 Jalan Bukit Bintang',
-      city: 'Kuala Lumpur, 55100',
-      phone: '+60 12-889 4412'
-    })
-  );
+  const [cart, setCart] = useState(() => safeReadStorage(STORAGE_KEYS.CART, [], (value) =>
+    Array.isArray(value) && value.every((item) => item && typeof item.key === 'string' && item.itemGroupId && item.variantId && Number(item.quantity) > 0 && Number.isFinite(Number(item.unitPrice)))
+  ));
+  const [orders, setOrders] = useState(() => safeReadStorage(STORAGE_KEYS.ORDERS, [], (value) =>
+    Array.isArray(value) && value.every((order) => order && order.id && Array.isArray(order.items))
+  ));
+  const [wishlist, setWishlist] = useState(() => safeReadStorage(STORAGE_KEYS.WISHLIST, [], (value) =>
+    Array.isArray(value) && value.every((id) => typeof id === 'string')
+  ));
+  const [shippingForm, setShippingForm] = useState(() => normalizeShippingForm(
+    safeReadStorage(STORAGE_KEYS.SHIPPING, { fullName: '', address: '', city: '', phone: '' })
+  ));
 
+  useEffect(() => safeWriteStorage(STORAGE_KEYS.VERSION, STORAGE_SCHEMA_VERSION), []);
   useEffect(() => safeWriteStorage(STORAGE_KEYS.CART, cart), [cart]);
   useEffect(() => safeWriteStorage(STORAGE_KEYS.ORDERS, orders), [orders]);
   useEffect(() => safeWriteStorage(STORAGE_KEYS.WISHLIST, wishlist), [wishlist]);
@@ -427,56 +438,24 @@ export default function App() {
     return list;
   }, [mappedProducts, selectedCategory, selectedBrand, searchQuery, sortBy]);
 
-  const popularProducts = useMemo(() => {
-    if (!mappedProducts.length) return [];
-    const shuffled = [...mappedProducts];
-    for (let i = shuffled.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-    }
-    return shuffled.slice(0, 8);
-  }, [mappedProducts]);
-
-  const flashSaleProducts = useMemo(() => {
-    if (!mappedProducts.length) return [];
-    const discounted = mappedProducts.filter(
-      (p) =>
-        p.Variants[0]?.sale_price !== null &&
-        p.Variants[0]?.sale_price !== undefined &&
-        p.Variants[0]?.sale_price < p.Variants[0]?.price
-    );
-    return discounted.length > 0 ? discounted : mappedProducts.slice(0, 6);
-  }, [mappedProducts]);
-
-  const selectedProduct = useMemo(() => {
-    if (!mappedProducts.length) return null;
-    return (
-      mappedProducts.find(
-        (p) => p.Product_Information.item_group_id === selectedGroupId
-      ) || mappedProducts[0]
-    );
-  }, [mappedProducts, selectedGroupId]);
-
-  const selectedOrder = useMemo(() => {
-    return orders.find((o) => o.id === selectedOrderId) || orders[0] || null;
-  }, [orders, selectedOrderId]);
-
-  const cartCount = useMemo(
-    () => cart.reduce((sum, item) => sum + item.quantity, 0),
-    [cart]
-  );
-
-  const cartSubtotal = useMemo(
-    () =>
-      Math.round(
-        cart.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
-      ),
-    [cart]
-  );
-
-  const shippingFee = cartSubtotal === 0 || cartSubtotal >= 500 ? 0 : 15;
-  const taxAmount = Math.round(cartSubtotal * 0.11);
-  const cartTotal = Math.round(cartSubtotal + shippingFee + taxAmount);
+  const popularProducts = useMemo(() => mappedProducts.slice(0, 8), [mappedProducts]);
+  const flashSaleProducts = useMemo(() => mappedProducts.filter((product) =>
+    product.Variants.some((variant) => isSalePriceActive(variant.sale_price, variant.price, variant.sale_price_effective_date))
+  ), [mappedProducts]);
+  const selectedProduct = useMemo(() => mappedProducts.find((product) =>
+    product.Product_Information.item_group_id === selectedGroupId
+  ) || null, [mappedProducts, selectedGroupId]);
+  const selectedOrder = useMemo(() => orders.find((order) => order.id === selectedOrderId) || null, [orders, selectedOrderId]);
+  const cartReviewItems = useMemo(() => cart.map((item) => {
+    const product = mappedProducts.find((candidate) => candidate.Product_Information.item_group_id === item.itemGroupId);
+    const variant = product?.Variants.find((candidate) => candidate.id === item.variantId);
+    return { ...item, currentUnitPrice: variant ? getVariantPrice(variant) : item.unitPrice, currentStock: variant?.stock ?? 0, isAvailable: isVariantInStock(variant), catalogVariant: variant || null };
+  }), [cart, mappedProducts]);
+  const cartCount = useMemo(() => cart.reduce((sum, item) => sum + item.quantity, 0), [cart]);
+  const cartSubtotal = useMemo(() => Math.round(cartReviewItems.reduce((sum, item) => sum + item.currentUnitPrice * item.quantity, 0)), [cartReviewItems]);
+  const { shipping: shippingFee, tax: taxAmount, total: cartTotal } = useMemo(() => calculateOrderTotals(cartSubtotal), [cartSubtotal]);
+  const cartHasInventoryIssues = useMemo(() => !isLoadingProducts && cartReviewItems.some((item) => !item.isAvailable || item.quantity > item.currentStock), [cartReviewItems, isLoadingProducts]);
+  const cartPriceChanged = useMemo(() => cartReviewItems.some((item) => item.catalogVariant && item.currentUnitPrice !== item.unitPrice), [cartReviewItems]);
 
   const unreadNotifCount = useMemo(
     () => notifications.filter((n) => n.unread).length,
