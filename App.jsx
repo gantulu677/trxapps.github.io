@@ -466,10 +466,8 @@ export default function App() {
   // 6. NAVIGATION STACK HELPERS (`App` <-> `Standalone`)
   // --------------------------------------------------------------------------
   const pushStandalonePage = (pageName) => {
-    setNavHistory((prev) => [
-      ...prev,
-      { shellMode, activeTab, standalonePage }
-    ]);
+    if (shellMode === 'standalone' && standalonePage === pageName) return;
+    setNavHistory((prev) => [...prev, { shellMode, activeTab, standalonePage }]);
     setStandalonePage(pageName);
     setShellMode('standalone');
   };
@@ -495,6 +493,10 @@ export default function App() {
   };
 
   const openProductDetail = (itemGroupId) => {
+    if (!mappedProducts.some((product) => product.Product_Information.item_group_id === itemGroupId)) {
+      showToast('Selected product could not be found.', 'error');
+      return;
+    }
     setSelectedGroupId(itemGroupId);
     setSelectedVariantIdx(0);
     setSelectedImageIdx(0);
@@ -511,6 +513,10 @@ export default function App() {
   };
 
   const openOrderDetail = (orderId) => {
+    if (!orders.some((order) => order.id === orderId)) {
+      showToast('Selected order could not be found.', 'error');
+      return;
+    }
     setSelectedOrderId(orderId);
     pushStandalonePage('orderDetail');
   };
@@ -519,55 +525,59 @@ export default function App() {
   // 7. CART & ORDER EXECUTION HANDLERS
   // --------------------------------------------------------------------------
   const handleAddToCart = (mappedProduct, variant) => {
-    if (!mappedProduct || !variant) return;
-    const isAvailable =
-      mappedProduct.Product_Status.availability?.toLowerCase() === 'in stock';
-    if (!isAvailable) {
-      showToast('Product is currently out of stock', 'error');
+    if (!mappedProduct || !isVariantInStock(variant)) {
+      showToast('Selected variant is out of stock', 'error');
       return;
     }
-
-    const unitPrice = variant.sale_price ?? variant.price;
+    const unitPrice = getVariantPrice(variant);
     const cartKey = `${mappedProduct.Product_Information.item_group_id}::${variant.id}`;
-
-    setCart((prev) => {
-      const existing = prev.find((i) => i.key === cartKey);
-      if (existing) {
-        return prev.map((i) =>
-          i.key === cartKey ? { ...i, quantity: i.quantity + 1 } : i
-        );
+    setCart((previous) => {
+      const existing = previous.find((item) => item.key === cartKey);
+      if (existing && existing.quantity >= variant.stock) {
+        showToast('Maximum available stock reached', 'warning');
+        return previous;
       }
-      return [
-        ...prev,
-        {
-          key: cartKey,
-          itemGroupId: mappedProduct.Product_Information.item_group_id,
-          variantId: variant.id,
-          title: mappedProduct.Product_Information.title,
-          brand: mappedProduct.Product_Information.brand,
-          color: variant.color,
-          size: variant.size,
-          unitPrice,
-          originalPrice: variant.price,
-          image: variant.image_link,
-          quantity: 1
-        }
-      ];
+      if (existing) return previous.map((item) => item.key === cartKey ? { ...item, quantity: item.quantity + 1, unitPrice, originalPrice: variant.price } : item);
+      return [...previous, {
+        key: cartKey, itemGroupId: mappedProduct.Product_Information.item_group_id,
+        variantId: variant.id, title: mappedProduct.Product_Information.title,
+        brand: mappedProduct.Product_Information.brand, color: variant.color, size: variant.size,
+        unitPrice, originalPrice: variant.price, image: variant.image_link, quantity: 1
+      }];
     });
-
     showToast(`${mappedProduct.Product_Information.title} added to Cart`);
     openCartPage();
   };
 
   const updateCartQty = (key, delta) => {
-    setCart((prev) =>
-      prev
-        .map((item) =>
-          item.key === key ? { ...item, quantity: item.quantity + delta } : item
-        )
-        .filter((item) => item.quantity > 0)
-    );
+    const item = cartReviewItems.find((candidate) => candidate.key === key);
+    if (!item) return;
+    if (delta > 0 && (!item.isAvailable || item.quantity >= item.currentStock)) {
+      showToast('Maximum available stock reached', 'warning');
+      return;
+    }
+    setCart((previous) => previous.map((entry) => entry.key === key ? { ...entry, quantity: entry.quantity + delta } : entry).filter((entry) => entry.quantity > 0));
   };
+
+  useEffect(() => {
+    if (isLoadingProducts || !mappedProducts.length || !cart.length) return;
+    let changed = false;
+    const nextCart = cart.map((item) => {
+      const product = mappedProducts.find((candidate) => candidate.Product_Information.item_group_id === item.itemGroupId);
+      const variant = product?.Variants.find((candidate) => candidate.id === item.variantId);
+      if (!variant) return item;
+      const nextPrice = getVariantPrice(variant);
+      if (nextPrice !== item.unitPrice || variant.price !== item.originalPrice || variant.image_link !== item.image) {
+        changed = true;
+        return { ...item, unitPrice: nextPrice, originalPrice: variant.price, image: variant.image_link, title: product.Product_Information.title, brand: product.Product_Information.brand, color: variant.color, size: variant.size };
+      }
+      return item;
+    });
+    if (changed) {
+      setCart(nextCart);
+      showToast('Catalog prices or product details changed. Please review your cart.', 'warning');
+    }
+  }, [mappedProducts, isLoadingProducts, cart, showToast]);
 
   const toggleWishlist = (itemGroupId, e) => {
     if (e) e.stopPropagation();
@@ -579,67 +589,68 @@ export default function App() {
   };
 
   const handlePlaceOrder = () => {
-    if (cart.length === 0) return;
-    if (
-      !shippingForm.fullName.trim() ||
-      !shippingForm.address.trim() ||
-      !shippingForm.city.trim()
-    ) {
+    if (!cart.length) return;
+    if (isLoadingProducts || cartHasInventoryIssues) {
+      showToast('Review unavailable or over-stock items before checkout.', 'error');
+      return;
+    }
+    if (!shippingForm.fullName.trim() || !shippingForm.address.trim() || !shippingForm.city.trim()) {
       showToast('Please complete your shipping address first', 'error');
       return;
     }
-
     setGlobalLoadingOverlay(true);
-
     setTimeout(() => {
-      const newOrderId = `TRX-${Math.floor(100000 + Math.random() * 900000)}`;
-      const paymentLabel =
-        paymentMethod === 'apple_pay'
-          ? 'Apple Pay •••• 4821'
-          : paymentMethod === 'card'
-          ? 'Credit / Debit Card •••• 8834'
-          : 'Instant Virtual Account';
-
+      const newOrderId = `TRX-DEMO-${Date.now()}`;
+      const paymentLabels = { apple_pay: 'Apple Pay (demo selection)', card: 'Credit / Debit Card (demo selection)', va: 'Virtual Account (demo selection)' };
       const newOrder = {
-        id: newOrderId,
-        date: new Date().toLocaleDateString('en-MY', {
-          day: '2-digit',
-          month: 'short',
-          year: 'numeric'
-        }),
-        status: 'Processing',
-        subtotal: cartSubtotal,
-        shipping: shippingFee,
-        tax: taxAmount,
-        total: cartTotal,
-        paymentMethod: paymentLabel,
+        id: newOrderId, date: new Date().toLocaleDateString('en-MY', { day: '2-digit', month: 'short', year: 'numeric' }),
+        status: 'Demo • Pending', paymentStatus: 'pending_demo',
+        subtotal: cartSubtotal, shipping: shippingFee, tax: taxAmount, total: cartTotal,
+        paymentMethod: paymentLabels[paymentMethod] || 'Demo payment selection',
         shippingAddress: `${shippingForm.fullName} — ${shippingForm.address}, ${shippingForm.city}`,
-        items: [...cart],
+        items: cartReviewItems.map((item) => ({ ...item, unitPrice: item.currentUnitPrice })),
         timeline: [
-          { title: 'Order Placed', time: 'Just now', done: true },
-          { title: 'Payment Verified', time: 'Completed', done: true },
-          {
-            title: 'Warehouse Packing',
-            time: 'Estimated today',
-            done: false
-          },
-          { title: 'Shipped by Courier', time: 'Estimated tomorrow', done: false }
+          { title: 'Demo order created', time: 'Just now', done: true },
+          { title: 'Payment not processed or verified', time: 'Pending demo', done: false },
+          { title: 'Fulfilment not connected', time: 'Demo only', done: false }
         ]
       };
-
-      setOrders((prev) => [newOrder, ...prev]);
+      setOrders((previous) => [newOrder, ...previous]);
       setCart([]);
       setGlobalLoadingOverlay(false);
       setSelectedOrderId(newOrderId);
       setStandalonePage('orderDetail');
-      showToast('Order placed successfully!');
-    }, 650);
+      showToast('Demo order created. No payment was processed.', 'warning');
+    }, 350);
   };
 
   const handleReorder = (order) => {
-    setCart(order.items.map((item) => ({ ...item })));
+    if (!order || !Array.isArray(order.items)) {
+      showToast('This order cannot be restored.', 'error');
+      return;
+    }
+    const restored = [];
+    let adjusted = 0;
+    order.items.forEach((oldItem) => {
+      const product = mappedProducts.find((candidate) => candidate.Product_Information.item_group_id === oldItem.itemGroupId);
+      const variant = product?.Variants.find((candidate) => candidate.id === oldItem.variantId);
+      if (!isVariantInStock(variant)) { adjusted += 1; return; }
+      const quantity = Math.min(Math.max(1, Number(oldItem.quantity) || 1), variant.stock);
+      if (quantity !== oldItem.quantity) adjusted += 1;
+      restored.push({
+        ...oldItem, key: `${oldItem.itemGroupId}::${oldItem.variantId}`,
+        title: product.Product_Information.title, brand: product.Product_Information.brand,
+        color: variant.color, size: variant.size, unitPrice: getVariantPrice(variant),
+        originalPrice: variant.price, image: variant.image_link, quantity
+      });
+    });
+    if (!restored.length) {
+      showToast('No order items are currently available to reorder.', 'error');
+      return;
+    }
+    setCart(restored);
     pushStandalonePage('cart');
-    showToast('Order items restored to Cart');
+    showToast(adjusted ? `${restored.length} items restored; ${adjusted} unavailable or adjusted.` : 'Order items restored with current prices and stock.');
   };
 
   // ==========================================================================
